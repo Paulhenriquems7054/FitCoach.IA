@@ -4,13 +4,14 @@
  */
 
 import { getSupabaseClient, getActiveSubscription } from './supabaseService';
+import { fetchStudentAcademyAccess } from './academyAccessService';
 import { logger } from '../utils/logger';
+import type { StudentAcademyPlanSummary } from './types/studentAcademyAccess';
 
 export interface SubscriptionStatus {
   isActive: boolean;
   planType: string | null;
   features: {
-    photoAnalysis: boolean;
     workoutAnalysis: boolean;
     customWorkouts: boolean;
     textChat: boolean;
@@ -64,7 +65,6 @@ export async function checkSubscriptionStatus(
           isActive: true,
           planType: 'trial',
           features: {
-            photoAnalysis: true,
             workoutAnalysis: true,
             customWorkouts: true,
             textChat: true,
@@ -209,7 +209,6 @@ export async function checkSubscriptionStatus(
       isActive: true,
       planType: (plan as any).name,
       features: {
-        photoAnalysis: true, // Todos os planos premium têm acesso
         workoutAnalysis: true,
         customWorkouts: true,
         textChat: true,
@@ -257,7 +256,6 @@ function getPlanLimits(planType: string): { voiceMinutesDaily: number } {
  */
 function getFreeTierFeatures(): SubscriptionStatus['features'] {
   return {
-    photoAnalysis: false, // Apenas preview
     workoutAnalysis: false, // Apenas preview
     customWorkouts: false,
     textChat: false, // Apenas mensagens limitadas
@@ -282,9 +280,8 @@ function getDailyResetTime(): Date {
 export interface AccessStatus {
   hasAccess: boolean;
   source: 'b2c' | 'academy' | 'personal' | null;
-  plan: any | null;
+  plan: StudentAcademyPlanSummary | Record<string, unknown> | null;
   features: {
-    photoAnalysis: boolean;
     workoutAnalysis: boolean;
     customWorkouts: boolean;
     textChat: boolean;
@@ -321,33 +318,19 @@ export async function checkUserAccess(
       };
     }
 
-    // 2. Verificar vínculo com academia
-    const { data: academyLink } = await supabase
-      .from('student_academy_links')
-      .select(`
-        *,
-        academy_subscriptions (
-          *,
-          app_plans (*)
-        )
-      `)
-      .eq('student_user_id', userId)
-      .eq('status', 'active')
-      .single();
-
-    if (academyLink) {
-      const academy = (academyLink as any).academy_subscriptions;
-      
-      // Verificar se a assinatura da academia ainda está ativa
-      if (academy && academy.status === 'active') {
+    // 2. Verificar vínculo com academia (RPC 014 — sem activation_code)
+    const { data: authData } = await supabase.auth.getUser();
+    if (authData.user?.id === userId) {
+      const academyAccess = await fetchStudentAcademyAccess();
+      if (academyAccess?.hasAccess && academyAccess.plan) {
         return {
           hasAccess: true,
           source: 'academy',
-          plan: academy,
-          features: getFeaturesForPlan(academy.app_plans),
+          plan: academyAccess.plan,
+          features: getFeaturesForPlan(academyAccess.appPlan ?? undefined),
         };
-      } else {
-        // Academia cancelou ou expirou
+      }
+      if (academyAccess && !academyAccess.hasAccess && academyAccess.academySubscriptionId) {
         return {
           hasAccess: false,
           source: null,
@@ -381,14 +364,15 @@ export async function checkUserAccess(
 /**
  * Retorna as features baseadas no plano
  */
-function getFeaturesForPlan(plan: any): AccessStatus['features'] {
+function getFeaturesForPlan(
+  plan: { minutes_voice_per_day?: number | null } | undefined
+): AccessStatus['features'] {
   return {
-    photoAnalysis: true,
     workoutAnalysis: true,
     customWorkouts: true,
     textChat: true,
     voiceChat: true,
-    voiceMinutesDaily: plan?.minutes_voice_per_day || 15,
+    voiceMinutesDaily: plan?.minutes_voice_per_day ?? 15,
   };
 }
 
@@ -397,7 +381,6 @@ function getFeaturesForPlan(plan: any): AccessStatus['features'] {
  */
 function getFreeTierFeaturesForAccess(): AccessStatus['features'] {
   return {
-    photoAnalysis: false,
     workoutAnalysis: false,
     customWorkouts: false,
     textChat: false,

@@ -46,8 +46,6 @@ export async function createStudent(
             subscription: 'free',
             dataPermissions: {
                 allowWeightHistory: true,
-                allowMealPlans: true,
-                allowPhotoAnalysis: true,
                 allowWorkoutData: true,
                 allowChatHistory: true,
             },
@@ -87,8 +85,6 @@ export async function createTrainer(
             subscription: 'premium',
             dataPermissions: {
                 allowWeightHistory: true,
-                allowMealPlans: true,
-                allowPhotoAnalysis: true,
                 allowWorkoutData: true,
                 allowChatHistory: true,
             },
@@ -128,8 +124,6 @@ export async function createReceptionist(
             subscription: 'free',
             dataPermissions: {
                 allowWeightHistory: false,
-                allowMealPlans: false,
-                allowPhotoAnalysis: false,
                 allowWorkoutData: false,
                 allowChatHistory: false,
             },
@@ -266,12 +260,28 @@ export async function deleteStudent(username: string): Promise<boolean> {
     }
 }
 
+export type GetAllStudentsOptions = {
+    /** IndexedDB só para demo/offline explícito — nunca concede autorização. */
+    allowLocalFallback?: boolean;
+};
+
 /**
  * Lista todos os alunos de uma academia
  */
-export async function getAllStudents(gymId: string): Promise<User[]> {
+export async function getAllStudents(
+    gymId: string,
+    options?: GetAllStudentsOptions,
+): Promise<User[]> {
     try {
-        return await getStudentsByGymId(gymId);
+        const { listCompanyStudents } = await import('./companyStudentService');
+        const cloud = await listCompanyStudents(gymId);
+        if (cloud.length > 0) {
+            return cloud;
+        }
+        if (options?.allowLocalFallback === true) {
+            return await getStudentsByGymId(gymId);
+        }
+        return [];
     } catch (error) {
         logger.error('Erro ao buscar alunos', 'studentManagementService', error);
         throw error;

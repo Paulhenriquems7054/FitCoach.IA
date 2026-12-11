@@ -30,7 +30,6 @@ export async function getDemoUser(): Promise<User> {
     gymRole: null as any,
     usageLimits: {
       lastResetDate: new Date().toISOString(),
-      photoAnalysisPerDay: 0,
       workoutAnalysisPerDay: 0,
       customWorkoutsPerMonth: 0,
       textMessagesPerDay: 0,
@@ -43,8 +42,6 @@ export async function getDemoUser(): Promise<User> {
     },
     dataPermissions: {
       allowWeightHistory: true,
-      allowMealPlans: true,
-      allowPhotoAnalysis: true,
       allowWorkoutData: true,
       allowChatHistory: true,
     },

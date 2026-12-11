@@ -5,6 +5,24 @@
 import { getSupabaseClient } from './supabaseService';
 import type { PreconfiguredWorkout } from '../types';
 import { logger } from '../utils/logger';
+import {
+  canAccessCompanyAsStaff,
+  userHasCompanyAccess,
+  getUserCompanyLinks,
+} from './userCompanyLinksService';
+
+async function assertCompanyWorkoutAccess(companyId: string): Promise<void> {
+  const { ok, links } = await getUserCompanyLinks();
+  if (!ok) {
+    throw new Error('Não autorizado');
+  }
+  if (
+    !userHasCompanyAccess(links, companyId) &&
+    !canAccessCompanyAsStaff(links, companyId)
+  ) {
+    throw new Error('Sem vínculo com esta academia');
+  }
+}
 
 /**
  * Salva um treino pré-configurado criado pelo usuário no Supabase
@@ -16,6 +34,10 @@ export async function savePreconfiguredWorkout(
 ): Promise<string> {
     try {
         const supabase = getSupabaseClient();
+
+        if (gymId) {
+            await assertCompanyWorkoutAccess(gymId);
+        }
 
         // Preparar dados para inserção
         const workoutData = {
@@ -118,6 +140,7 @@ export async function getUserPreconfiguredWorkouts(userId: string): Promise<Prec
  */
 export async function getGymPreconfiguredWorkouts(gymId: string): Promise<PreconfiguredWorkout[]> {
     try {
+        await assertCompanyWorkoutAccess(gymId);
         const supabase = getSupabaseClient();
 
         const { data, error } = await supabase

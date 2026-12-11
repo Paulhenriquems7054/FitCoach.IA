@@ -1,111 +1,63 @@
 /**
  * Landing Page - Tela Inicial do App
- * 
- * Como funciona:
- * - 3 estados: 'home', 'coupon', 'register'
- * - Background animado com linhas topográficas SVG
- * - Header fixo com Logo
- * - Slider interativo arrastável (CTA principal - redireciona para LoginPage completa)
- * - Glassmorphism e animações
+ *
+ * Slider para ir ao login; sem fluxos promocionais de cupom (FASE 042).
  */
 
 import React, { useState, useRef, useEffect } from 'react';
 import { Logo } from '../components/Logo';
-import { ChevronLeftIcon } from '../components/icons/ChevronLeftIcon';
 import { MoonIcon } from '../components/icons/MoonIcon';
 import { SunIcon } from '../components/icons/SunIcon';
-import { validateCoupon } from '../services/couponService';
-import { useToast } from '../components/ui/Toast';
 import { useTheme } from '../context/ThemeContext';
-import { logger } from '../utils/logger';
-import { Card } from '../components/ui/Card';
-import { Button } from '../components/ui/Button';
 
 interface LandingPageProps {
-  onGetStarted: () => void;    // Chamado ao fazer login → inicia onboarding
-  onAnalyze?: () => void;      // Opcional: abre scanner de foto
-  onDevSkip?: () => void;      // Opcional: pula onboarding (dev mode)
+  onGetStarted: () => void;
+  onAnalyze?: () => void;
+  onDevSkip?: () => void;
 }
 
-type ScreenState = 'home' | 'coupon' | 'register';
-
-interface SubscriptionPlan {
-  id: string;
-  name: string;
-  display_name: string;
-  description: string | null;
-  price_monthly: number;
-  price_yearly: number | null;
-  features: string[];
-  limits: Record<string, number>;
-  plan_category?: string;
-  checkout_url_monthly?: string;
-  checkout_url_yearly?: string;
-  checkout_price_monthly?: number;
-  checkout_price_yearly?: number;
-}
-
-const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onAnalyze, onDevSkip }) => {
-  const { theme, themeSetting, setThemeSetting } = useTheme();
-  const [screen, setScreen] = useState<ScreenState>('home');
+const LandingPage: React.FC<LandingPageProps> = () => {
+  const { theme, setThemeSetting } = useTheme();
   const [sliderPosition, setSliderPosition] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [textOpacity, setTextOpacity] = useState(1);
-  const [couponCode, setCouponCode] = useState('');
-  const [registerData, setRegisterData] = useState({ name: '', email: '', password: '' });
-  const [isValidating, setIsValidating] = useState(false);
-  
+
   const sliderRef = useRef<HTMLDivElement>(null);
   const sliderBarRef = useRef<HTMLDivElement>(null);
   const startXRef = useRef(0);
   const maxSliderWidthRef = useRef(0);
-  const { showSuccess, showError } = useToast();
 
-  // Atualizar largura máxima do slider quando o componente montar ou a tela mudar
   useEffect(() => {
     if (sliderBarRef.current) {
-      maxSliderWidthRef.current = sliderBarRef.current.offsetWidth - 56; // 56px = largura do knob
+      maxSliderWidthRef.current = sliderBarRef.current.offsetWidth - 56;
     }
-  }, [screen]);
+  }, []);
 
-  // Funções para controle do tema
   const handleToggleTheme = () => {
     setThemeSetting(theme === 'dark' ? 'light' : 'dark');
   };
 
-  const getThemeIcon = () => {
-    return theme === 'dark' ? (
-      <MoonIcon className="w-5 h-5" />
-    ) : (
-      <SunIcon className="w-5 h-5" />
-    );
-  };
+  const getThemeIcon = () =>
+    theme === 'dark' ? <MoonIcon className="w-5 h-5" /> : <SunIcon className="w-5 h-5" />;
 
-  const getThemeLabel = () => {
-    return theme === 'dark' ? 'Escuro' : 'Claro';
-  };
+  const getThemeLabel = () => (theme === 'dark' ? 'Escuro' : 'Claro');
 
-
-  // Handlers do slider
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (screen !== 'home') return;
     setIsDragging(true);
     startXRef.current = e.clientX - sliderPosition;
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isDragging || screen !== 'home') return;
-    
+    if (!isDragging) return;
+
     const maxWidth = maxSliderWidthRef.current;
     const newPosition = Math.max(0, Math.min(maxWidth, e.clientX - startXRef.current));
     setSliderPosition(newPosition);
-    
-    // Calcular opacidade do texto (desaparece gradualmente)
+
     const progress = maxWidth > 0 ? newPosition / maxWidth : 0;
     setTextOpacity(Math.max(0, 1 - progress * 1.5));
-    
-    // Se chegou a 85%, completar automaticamente
+
     if (progress >= 0.85) {
       handleSliderComplete();
     }
@@ -114,14 +66,12 @@ const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onAnalyze, onDe
   const handlePointerUp = () => {
     if (!isDragging) return;
     setIsDragging(false);
-    
-    // Se chegou a 85%, completar
+
     const maxWidth = maxSliderWidthRef.current;
     const progress = maxWidth > 0 ? sliderPosition / maxWidth : 0;
     if (progress >= 0.85) {
       handleSliderComplete();
     } else {
-      // Voltar à posição inicial
       setSliderPosition(0);
       setTextOpacity(1);
     }
@@ -134,22 +84,18 @@ const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onAnalyze, onDe
   };
 
   const handleSliderComplete = () => {
-    // Vibração (se suportado)
     if ('vibrate' in navigator) {
       navigator.vibrate(50);
     }
-    
-    // Marcar landing como vista
+
     const LANDING_SEEN_KEY = 'fitcoach.landing.seen';
     try {
       localStorage.setItem(LANDING_SEEN_KEY, 'true');
-      // Disparar evento customizado para notificar App.tsx
       window.dispatchEvent(new Event('landing-seen'));
     } catch (error) {
       console.warn('Não foi possível salvar flag de landing vista', error);
     }
-    
-    // Redirecionar para Login (fluxo: Landing -> Login)
+
     setTimeout(() => {
       window.location.hash = '#/login';
       setSliderPosition(0);
@@ -157,61 +103,13 @@ const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onAnalyze, onDe
     }, 200);
   };
 
-  // Handler de validação de cupom
-  const handleValidateCoupon = async () => {
-    if (!couponCode.trim()) {
-      showError('Por favor, digite um código');
-      return;
-    }
-
-    setIsValidating(true);
-    try {
-      const result = await validateCoupon(couponCode.toUpperCase().trim());
-      if (result.isValid) {
-        showSuccess('Código válido! Redirecionando...');
-        setScreen('register');
-      } else {
-        showError(result.error || 'Código inválido');
-      }
-    } catch (error) {
-      logger.error('Erro ao validar cupom', 'LandingPage', error);
-      showError('Erro ao validar código. Tente novamente.');
-    } finally {
-      setIsValidating(false);
-    }
-  };
-
-  // Handler de registro
-  const handleRegister = async () => {
-    if (!registerData.name || !registerData.email || !registerData.password) {
-      showError('Por favor, preencha todos os campos');
-      return;
-    }
-
-    try {
-      // Marcar landing como vista e redirecionar para login (fluxo: Landing -> Login)
-      const LANDING_SEEN_KEY = 'fitcoach.landing.seen';
-      try {
-        localStorage.setItem(LANDING_SEEN_KEY, 'true');
-        window.dispatchEvent(new Event('landing-seen'));
-      } catch (error) {
-        console.warn('Não foi possível salvar flag de landing vista', error);
-      }
-      window.location.hash = '#/login';
-    } catch (error) {
-      logger.error('Erro ao cadastrar', 'LandingPage', error);
-      showError('Erro ao cadastrar. Tente novamente.');
-    }
-  };
-
-  // SVG das linhas topográficas (background animado)
   const TopographicLines = () => (
     <svg
       className="absolute inset-0 w-full h-full opacity-20"
       viewBox="0 0 1200 800"
       preserveAspectRatio="none"
       style={{
-        animation: screen === 'home' ? 'breathe 4s ease-in-out infinite' : 'none',
+        animation: 'breathe 4s ease-in-out infinite',
       }}
     >
       <defs>
@@ -222,7 +120,6 @@ const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onAnalyze, onDe
           }
         `}</style>
       </defs>
-      {/* Linhas topográficas orgânicas */}
       <path
         d="M0,400 Q300,200 600,400 T1200,400"
         stroke="#1A4D2E"
@@ -255,65 +152,48 @@ const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onAnalyze, onDe
   );
 
   return (
-    <div className="min-h-screen w-full relative overflow-hidden bg-gradient-to-br from-emerald-50 via-slate-50 to-slate-100 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900">
-      {/* Background animado (apenas na tela inicial) */}
-      {screen === 'home' && <TopographicLines />}
+    <div className="min-h-screen w-full relative overflow-hidden auth-shell">
+      <TopographicLines />
 
-      {/* Header fixo */}
-      <header className="fixed top-0 left-0 right-0 z-50 flex items-center justify-center px-4 sm:px-6 py-4 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-emerald-100 dark:border-emerald-900">
+      <header className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-4 sm:px-6 py-3 bg-[var(--surface)]/90 backdrop-blur-md border-b border-[var(--border)]">
         <Logo size="md" />
+        <button
+          type="button"
+          onClick={handleToggleTheme}
+          className="p-2 rounded-lg text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--muted)] transition-colors"
+          aria-label={`Alternar tema (${getThemeLabel()})`}
+        >
+          {getThemeIcon()}
+        </button>
       </header>
 
-      {/* Conteúdo principal */}
-      <main className="min-h-screen flex items-center justify-center px-4 sm:px-6 py-20 pt-24">
-        {screen === 'home' && (
-          <div className="w-full max-w-4xl space-y-12 animate-in fade-in slide-in-from-bottom duration-500">
-            {/* Hero Section */}
-            <div className="text-center space-y-6">
-              <div className="relative inline-block p-6 sm:p-8 bg-white/20 dark:bg-slate-800/20 backdrop-blur-md rounded-[2.5rem] sm:rounded-[3.5rem] shadow-2xl border border-white/30 dark:border-slate-700/30">
-                {/* Botão de modo escuro */}
-                <button
-                  onClick={handleToggleTheme}
-                  className="absolute top-4 right-4 p-2 rounded-md text-slate-600 dark:text-slate-400 hover:bg-white/30 dark:hover:bg-slate-700/50 transition-colors group"
-                  aria-label={`Alternar tema (${getThemeLabel()})`}
-                  title={`Tema: ${getThemeLabel()}`}
-                >
-                  {getThemeIcon()}
-                  <span className="absolute bottom-full right-0 mb-2 px-2 py-1 text-xs text-white bg-slate-900 dark:bg-slate-700 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none">
-                    {getThemeLabel()}
-                  </span>
-                </button>
-                <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-serif text-[#1A4D2E] dark:text-emerald-400 mb-4">
-                  Treinos e Nutrição Consciente
-                </h1>
-                <p className="text-lg sm:text-xl md:text-2xl text-slate-700 dark:text-slate-300 max-w-2xl mx-auto">
-                  Treinos personalizados e Planos alimentares para sua melhor versão
-                </p>
-                <div className="flex items-center justify-center gap-3 mt-6">
-                  <span className="px-4 py-2 bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 rounded-full text-sm font-semibold">
-                    Saudável
-                  </span>
-                  <span className="px-4 py-2 bg-[#F5F1E8] dark:bg-slate-700 text-[#1A4D2E] dark:text-emerald-400 rounded-full text-sm font-semibold">
-                    Premium
-                  </span>
-                </div>
-              </div>
+      <main className="min-h-[100dvh] flex flex-col items-center justify-center px-4 sm:px-6 pt-20 pb-10">
+        <div className="w-full max-w-4xl space-y-10 animate-fade-in">
+          <div className="text-center space-y-6">
+            <div className="auth-panel relative p-6 sm:p-10 text-center max-w-3xl mx-auto">
+              <p className="text-xs font-semibold uppercase tracking-widest text-primary-600 dark:text-primary-400 mb-3">
+                FitCoach.IA
+              </p>
+              <h1 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-[#1A4D2E] dark:text-emerald-300 mb-4 leading-tight">
+                Treino inteligente, feito para você
+              </h1>
+              <p className="text-base sm:text-lg text-slate-700 dark:text-slate-300 max-w-xl mx-auto leading-relaxed">
+                Converse com seu coach de IA, acompanhe planos e evolua com desafios personalizados.
+              </p>
             </div>
 
-            {/* Slider Interativo */}
-            <div className="w-full max-w-md mx-auto mb-4">
+            <div className="w-full max-w-md mx-auto px-2">
               <div
                 ref={sliderBarRef}
-                className="relative w-full h-16 bg-[#1A4D2E] dark:bg-emerald-700 rounded-full shadow-lg overflow-hidden"
+                className="relative w-full h-14 sm:h-16 bg-primary-700 dark:bg-primary-600 rounded-full shadow-md overflow-hidden"
                 style={{
                   position: 'relative',
                 }}
               >
-                {/* Shimmer effect */}
                 <div
-                  className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent"
+                  className="absolute inset-0 bg-gradient-to-r from-transparent via-white/15 to-transparent motion-reduce:hidden"
                   style={{
-                    animation: 'shimmer 2s infinite',
+                    animation: 'shimmer 3s infinite',
                   }}
                 />
                 <style>{`
@@ -323,20 +203,18 @@ const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onAnalyze, onDe
                   }
                 `}</style>
 
-                {/* Texto "DESLIZE PARA ENTRAR" */}
                 <div
                   className="absolute inset-0 flex items-center justify-center pointer-events-none z-10"
                   style={{ opacity: textOpacity }}
                 >
-                  <span className="text-[#F5F1E8] dark:text-slate-200 font-semibold text-sm sm:text-base tracking-wider">
-                    DESLIZE PARA ENTRAR
+                  <span className="text-white/95 font-semibold text-sm sm:text-base tracking-wide">
+                    Deslize para entrar
                   </span>
                 </div>
 
-                {/* Knob arrastável com Logo */}
                 <div
                   ref={sliderRef}
-                  className="absolute top-2 left-2 w-12 h-12 bg-[#F5F1E8] dark:bg-slate-300 rounded-full shadow-lg cursor-grab active:cursor-grabbing flex items-center justify-center z-20 transition-transform hover:scale-110 overflow-hidden"
+                  className="absolute top-1.5 left-1.5 w-11 h-11 sm:w-12 sm:h-12 bg-white dark:bg-slate-100 rounded-full shadow-md cursor-grab active:cursor-grabbing flex items-center justify-center z-20 transition-transform overflow-hidden touch-manipulation"
                   style={{
                     transform: `translateX(${sliderPosition}px)`,
                     touchAction: 'none',
@@ -346,9 +224,8 @@ const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onAnalyze, onDe
                   onPointerUp={handlePointerUp}
                   onPointerLeave={handlePointerLeave}
                 >
-                  {/* Seta para deslizar */}
                   <svg
-                    className="w-6 h-6 text-[#1A4D2E] dark:text-emerald-700"
+                    className="w-6 h-6 text-primary-700"
                     fill="none"
                     viewBox="0 0 24 24"
                     strokeWidth={2.5}
@@ -363,118 +240,8 @@ const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onAnalyze, onDe
                 </div>
               </div>
             </div>
-
-
           </div>
-        )}
-
-        {/* Removido: Tela intermediária de login - redireciona direto para LoginPage completa */}
-
-        {screen === 'coupon' && (
-          <div className="w-full max-w-md space-y-6 animate-in fade-in slide-in-from-right duration-300">
-            <div className="bg-white/20 backdrop-blur-md rounded-[2.5rem] p-6 sm:p-8 shadow-2xl border border-white/30 text-center">
-              <div className="flex items-center gap-4 mb-6">
-                <button
-                  onClick={() => setScreen('home')}
-                  className="p-2 hover:bg-white/20 rounded-full transition-colors"
-                >
-                  <ChevronLeftIcon size={24} className="text-[#1A4D2E]" />
-                </button>
-                <h2 className="text-2xl font-serif text-[#1A4D2E] flex-1">Código de Acesso</h2>
-              </div>
-
-              {/* Ícone de ticket */}
-              <div className="mb-6">
-                <svg
-                  className="w-24 h-24 mx-auto text-[#1A4D2E] dark:text-emerald-400"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 110 4v3a2 2 0 002 2h14a2 2 0 002-2v-3a2 2 0 110-4V7a2 2 0 00-2-2H5z"
-                  />
-                </svg>
-              </div>
-
-              <div className="space-y-4">
-                <input
-                  type="text"
-                  value={couponCode}
-                  onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-                  className="w-full px-4 py-4 bg-white/50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-600 rounded-xl text-center text-2xl font-bold tracking-widest text-[#1A4D2E] dark:text-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent uppercase"
-                  placeholder="CÓDIGO"
-                  maxLength={10}
-                />
-                <button
-                  onClick={handleValidateCoupon}
-                  disabled={isValidating || !couponCode.trim()}
-                  className="w-full py-3 bg-[#1A4D2E] dark:bg-emerald-600 text-[#F5F1E8] dark:text-white font-semibold rounded-xl hover:bg-[#4F6F52] dark:hover:bg-emerald-700 transition-colors shadow-lg hover:shadow-xl transform hover:scale-105 disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
-                >
-                  {isValidating ? 'Validando...' : 'Validar'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {screen === 'register' && (
-          <div className="w-full max-w-md space-y-6 animate-in fade-in slide-in-from-right duration-300">
-            <div className="bg-white/20 backdrop-blur-md rounded-[2.5rem] p-6 sm:p-8 shadow-2xl border border-white/30">
-              <div className="flex items-center gap-4 mb-6">
-                <button
-                  onClick={() => setScreen('coupon')}
-                  className="p-2 hover:bg-white/20 rounded-full transition-colors"
-                >
-                  <ChevronLeftIcon className="w-6 h-6 text-[#1A4D2E]" />
-                </button>
-                <h2 className="text-2xl font-serif text-[#1A4D2E]">Cadastrar</h2>
-              </div>
-
-              <form onSubmit={(e) => { e.preventDefault(); handleRegister(); }} className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Nome</label>
-                  <input
-                    type="text"
-                    value={registerData.name}
-                    onChange={(e) => setRegisterData({ ...registerData, name: e.target.value })}
-                    className="w-full px-4 py-3 bg-white/50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-slate-900 dark:text-slate-100"
-                    placeholder="Seu nome"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Email</label>
-                  <input
-                    type="email"
-                    value={registerData.email}
-                    onChange={(e) => setRegisterData({ ...registerData, email: e.target.value })}
-                    className="w-full px-4 py-3 bg-white/50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-slate-900 dark:text-slate-100"
-                    placeholder="seu@email.com"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Senha</label>
-                  <input
-                    type="password"
-                    value={registerData.password}
-                    onChange={(e) => setRegisterData({ ...registerData, password: e.target.value })}
-                    className="w-full px-4 py-3 bg-white/50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-slate-900 dark:text-slate-100"
-                    placeholder="••••••••"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="w-full py-3 bg-[#1A4D2E] dark:bg-emerald-600 text-[#F5F1E8] dark:text-white font-semibold rounded-xl hover:bg-[#4F6F52] dark:hover:bg-emerald-700 transition-colors shadow-lg hover:shadow-xl transform hover:scale-105"
-                >
-                  Cadastrar
-                </button>
-              </form>
-            </div>
-          </div>
-        )}
+        </div>
       </main>
     </div>
   );

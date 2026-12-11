@@ -41,18 +41,19 @@ export function CreateDefaultUsersPage() {
         </h1>
 
         <p className="text-slate-600 dark:text-slate-400 mb-6">
-          Esta página cria os usuários padrões necessários para desenvolvimento e administração:
+          Cria contas de demonstração no Auth com perfil mínimo (plano free, sem privilégios de academia ou plataforma).
         </p>
 
         <ul className="list-disc list-inside text-slate-600 dark:text-slate-400 mb-6 space-y-2">
-          <li><strong>Desenvolvedor</strong> - Usuário: <code className="bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded">dev123</code>, Senha: <code className="bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded">dev123</code></li>
-          <li><strong>Administrador</strong> - Usuário: <code className="bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded">admin123</code>, Senha: <code className="bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded">admin123</code></li>
+          <li><strong>dev123</strong> / senha <code className="bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded">dev123</code></li>
+          <li><strong>admin123</strong> / senha <code className="bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded">admin123</code></li>
         </ul>
 
         <Alert type="info" className="mb-6">
           <p>
-            <strong>Nota:</strong> Se os usuários já existirem no Supabase, eles serão atualizados com as configurações corretas.
-            Se você não tiver permissões de admin no Supabase, pode ser necessário desabilitar a confirmação de email nas configurações do projeto.
+            <strong>Privilégios:</strong> papéis globais exigem migration 017 +{' '}
+            <code className="bg-slate-100 dark:bg-slate-800 px-1 rounded">grant_platform_role_service</code> (service_role).
+            Admin de academia vem de fluxos B2B/RPC, não deste seed.
           </p>
         </Alert>
 

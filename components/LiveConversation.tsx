@@ -12,7 +12,6 @@
  *   - Prioridade 2: Gratuito (15 min/dia) - reseta diariamente
  *   - Prioridade 3: Boost (20 min por R$ 5) - expira em 24h
  *   - Prioridade 4: Reserva (100 min por R$ 12,90) - não expira
- * - Pode registrar refeições automaticamente via função logMeal
  * - Limite: 15 min/dia gratuito (ou conforme plano)
  * 
  * Este componente usa startLiveAudioSession do chatbot/services/geminiService
@@ -25,7 +24,7 @@ import {
   VOICE_OPTIONS,
   PERSONALITY_OPTIONS,
 } from '../chatbot/services/geminiService';
-import { checkVoiceUsage } from '../services/usageLimitService';
+import { getStudentAiEligibility } from '../services/invokeAiWithPolicy';
 import { Card } from './ui/Card';
 import { Button } from './ui/Button';
 import { Alert } from './ui/Alert';
@@ -33,24 +32,13 @@ import { useToast } from './ui/Toast';
 import { logger } from '../utils/logger';
 import { MicrophoneIcon } from '@heroicons/react/24/outline';
 import { XMarkIcon } from '@heroicons/react/24/outline';
-import { TrialAccessGate } from './TrialAccessGate';
 import { AiAccessGate } from './AiAccessGate';
 
 interface LiveConversationProps {
-  onMealLogged?: (meal: {
-    foodName: string;
-    calories?: number;
-    protein?: number;
-    carbs?: number;
-    fats?: number;
-    mealType: string;
-    description?: string;
-  }) => void;
   onClose?: () => void;
 }
 
 export const LiveConversation: React.FC<LiveConversationProps> = ({
-  onMealLogged,
   onClose,
 }) => {
   const [isRecording, setIsRecording] = useState(false);
@@ -74,14 +62,15 @@ export const LiveConversation: React.FC<LiveConversationProps> = ({
   const checkVoiceAccess = async () => {
     try {
       console.log('[LiveConversation] Verificando acesso de voz...');
-      const status = await checkVoiceUsage();
-      console.log('[LiveConversation] Status retornado:', { canUse: status.canUse, isUnlimited: status.isUnlimited, error: status.error });
+      const eligibility = await getStudentAiEligibility();
+      const status = {
+        canUse: eligibility.allowed,
+        error: eligibility.message,
+        totalRemaining: eligibility.allowed ? Infinity : 0,
+      };
       setVoiceStatus(status);
       if (!status.canUse) {
-        console.log('[LiveConversation] ❌ Acesso negado:', status.error);
-        setError(status.error || 'Limite diário atingido. Gerencie sua conta em nosso site.');
-      } else {
-        console.log('[LiveConversation] ✅ Acesso permitido');
+        setError(status.error || 'Configure a IA opcional em Minha IA.');
       }
     } catch (err) {
       console.error('[LiveConversation] Erro ao verificar acesso de voz:', err);
@@ -92,7 +81,7 @@ export const LiveConversation: React.FC<LiveConversationProps> = ({
 
   const handleStart = async () => {
     if (!voiceStatus?.canUse) {
-      showError('Limite diário atingido. Gerencie sua conta em nosso site.');
+      showError(voiceStatus?.error || 'IA indisponível. Configure em Minha IA.');
       return;
     }
 
@@ -117,12 +106,7 @@ export const LiveConversation: React.FC<LiveConversationProps> = ({
           // Transcrição do modelo (opcional)
         },
         // onTurnComplete
-        (results) => {
-          if (results.mealLogged && onMealLogged) {
-            // A refeição foi registrada automaticamente
-            showSuccess('Refeição registrada automaticamente!');
-          }
-        },
+        () => {},
         // onSuccess
         () => {
           setIsConnecting(false);
@@ -160,11 +144,6 @@ export const LiveConversation: React.FC<LiveConversationProps> = ({
         false,
         // useMapsSearch
         false,
-        // useMealLogging
-        !!onMealLogged,
-        // onMealLogged
-        onMealLogged,
-        // onVolumeLevel (opcional)
         undefined,
         // getIsMicMuted (opcional)
         undefined
@@ -200,7 +179,6 @@ export const LiveConversation: React.FC<LiveConversationProps> = ({
   };
 
   return (
-    <TrialAccessGate feature="voice" fallbackMessage="Trial expirado. Assine um plano para continuar usando conversa por voz.">
       <AiAccessGate feature="voice">
         <div className="max-w-2xl mx-auto px-4 py-6">
         <Card>
@@ -307,7 +285,6 @@ export const LiveConversation: React.FC<LiveConversationProps> = ({
       </Card>
       </div>
       </AiAccessGate>
-    </TrialAccessGate>
   );
 };
 

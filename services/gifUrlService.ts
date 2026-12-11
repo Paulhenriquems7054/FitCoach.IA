@@ -5,10 +5,31 @@
  * tentando primeiro carregar do servidor local/Vercel, e se falhar, usando um CDN externo.
  */
 
+import { buildGifCdnUrlFromLocalPath } from './gifCdnPathUtils';
+
 /**
  * Obtém a URL base do CDN de GIFs a partir das variáveis de ambiente
  * @returns URL base do CDN ou null se não configurado
  */
+export type GifUrlSet = {
+  local: string;
+  cdn: string | null;
+  primary: string;
+  tryCdnFirst: boolean;
+};
+
+/** CDN primeiro quando configurado (produção sem GIFs no deploy ou opt-in em dev). */
+export function shouldTryGifCdnFirst(): boolean {
+  if (!getGifCdnBaseUrl()) return false;
+  const flag = import.meta.env.VITE_GIF_TRY_CDN_FIRST;
+  const enabled = flag === 'true' || flag === '1';
+  if (import.meta.env.DEV) {
+    // Com CDN no .env.local, dev pode espelhar a Vercel (arquivos reais no R2).
+    return enabled || !!getGifCdnBaseUrl();
+  }
+  return enabled || import.meta.env.PROD;
+}
+
 export function getGifCdnBaseUrl(): string | null {
   // Verificar variável de ambiente para URL do CDN
   const cdnUrl = import.meta.env.VITE_GIF_CDN_URL;
@@ -29,11 +50,7 @@ export function getGifCdnBaseUrl(): string | null {
  * @param localPath - Caminho local do GIF (ex: /GIFS/Abdomen/Abdominais.gif)
  * @returns Objeto com URLs para tentar (local e CDN se disponível)
  */
-export function getGifUrls(localPath: string): {
-  local: string;
-  cdn: string | null;
-  primary: string; // URL principal para tentar primeiro
-} {
+export function getGifUrls(localPath: string): GifUrlSet {
   // Garantir que o caminho local começa com /
   const normalizedLocalPath = localPath.startsWith('/') ? localPath : `/${localPath}`;
   
@@ -41,41 +58,17 @@ export function getGifUrls(localPath: string): {
   const cdnBaseUrl = getGifCdnBaseUrl();
   
   // Construir URL do CDN se disponível
-  let cdnUrl: string | null = null;
-  if (cdnBaseUrl) {
-    // Remover a barra inicial do caminho local
-    let cdnPath = normalizedLocalPath.startsWith('/') ? normalizedLocalPath.slice(1) : normalizedLocalPath;
-    
-    // Remover o prefixo "GIFS/" do caminho para o CDN, pois no R2 os arquivos estão diretamente nas pastas
-    // (ex: /GIFS/Abdomen/arquivo.gif -> Abdomen/arquivo.gif)
-    if (cdnPath.startsWith('GIFS/')) {
-      cdnPath = cdnPath.replace(/^GIFS\//, '');
-    }
-    
-    // IMPORTANTE: Codificar cada segmento do caminho para suportar espaços, acentos e caracteres especiais
-    // Exemplo: "Abdomen/Abdominais Oblíquos no Chão.gif" -> "Abdomen/Abdominais%20Obl%C3%ADquos%20no%20Ch%C3%A3o.gif"
-    const pathSegments = cdnPath.split('/').filter(segment => segment.length > 0);
-    const encodedSegments = pathSegments.map(segment => {
-      // Decodificar primeiro se já estiver codificado (evitar dupla codificação)
-      try {
-        const decoded = decodeURIComponent(segment);
-        return encodeURIComponent(decoded);
-      } catch {
-        // Se não conseguir decodificar, codificar diretamente
-        return encodeURIComponent(segment);
-      }
-    });
-    const encodedPath = encodedSegments.join('/');
-    
-    cdnUrl = `${cdnBaseUrl}/${encodedPath}`;
-  }
-  
-  // Por padrão, tentar primeiro o caminho local
-  // Se falhar e houver CDN, o componente tentará o CDN
+  const cdnUrl = cdnBaseUrl
+    ? buildGifCdnUrlFromLocalPath(normalizedLocalPath, cdnBaseUrl)
+    : null;
+
+  const tryCdnFirst = shouldTryGifCdnFirst() && !!cdnUrl;
+
   return {
     local: normalizedLocalPath,
     cdn: cdnUrl,
-    primary: normalizedLocalPath, // Sempre tentar local primeiro
+    primary: tryCdnFirst && cdnUrl ? cdnUrl : normalizedLocalPath,
+    tryCdnFirst,
   };
 }
 

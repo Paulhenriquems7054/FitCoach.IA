@@ -1,6 +1,6 @@
 import React from 'react';
 import { Modal } from '../ui/Modal';
-import { SimpleGifDisplay } from '../ui/SimpleGifDisplay';
+import { ExerciseMediaDisplay } from '../ui/ExerciseMediaDisplay';
 import type { ExerciseInfo } from '../../types/exercise';
 
 interface ExerciseDetailsModalProps {
@@ -81,8 +81,9 @@ export const ExerciseDetailsModal: React.FC<ExerciseDetailsModalProps> = ({
         {/* GIF do Exercício */}
         {exercise.gifPath && (
           <div className="w-full rounded-lg overflow-hidden border-2 border-primary-200 dark:border-primary-800 bg-white dark:bg-slate-900">
-            <SimpleGifDisplay
-              src={exercise.gifPath}
+            <ExerciseMediaDisplay
+              exerciseName={exercise.name}
+              gifPath={exercise.gifPath}
               alt={`Demonstração de ${exercise.name}`}
               className="w-full h-auto max-h-[400px] object-contain"
             />

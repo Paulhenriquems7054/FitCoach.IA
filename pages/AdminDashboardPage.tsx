@@ -3,6 +3,7 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { useUser } from '../context/UserContext';
 import { usePermissions } from '../hooks/usePermissions';
+import { useAdminPageGate } from '../hooks/useAdminPageGate';
 import { getAllStudents, getAllTrainers, getAllUsers, createStudent } from '../services/studentManagementService';
 import { UsersIcon } from '../components/icons/UsersIcon';
 import { ShieldCheckIcon } from '../components/icons/ShieldCheckIcon';
@@ -20,6 +21,9 @@ import type { GymApiKeyConfig } from '../services/gymApiKeyService';
 import { getAllGymsWithApiConfig, updateGymApiKey } from '../services/gymApiKeyService';
 import type { GymSubscriptionInfo, SubscriptionStats, SubscriptionHistoryData } from '../services/gymSubscriptionService';
 import { getAllGymsWithSubscriptions, updateSubscriptionStatus, getSubscriptionStats, getSubscriptionHistory } from '../services/gymSubscriptionService';
+import { useAuthorizationFlags } from '../hooks/useAuthorizationFlags';
+import { useActiveCompany } from '../context/ActiveCompanyContext';
+import { PlatformCompaniesTable } from '../components/platform/PlatformCompaniesTable';
 
 interface DashboardStats {
   totalGyms: number; // Total de academias (apenas para desenvolvedor)
@@ -42,6 +46,12 @@ const COLORS = ['#10b981', '#3b82f6', '#8b5cf6', '#f59e0b', '#ef4444'];
 const AdminDashboardPage: React.FC = () => {
   const { user } = useUser();
   const permissions = usePermissions();
+  const adminGate = useAdminPageGate('admin_dashboard');
+  const auth = useAuthorizationFlags();
+  const { activeCompanyId, isAuthorizedStaffAt } = useActiveCompany();
+  const isPlatformDeveloper = auth.isPlatformDeveloper;
+  const canManageGym = auth.canManageGym;
+  const canPlatformOperations = auth.canPlatformOperations;
   const { showSuccess, showError } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isImporting, setIsImporting] = useState(false);
@@ -103,32 +113,58 @@ const AdminDashboardPage: React.FC = () => {
     conversionRate: number;
   }>>([]);
   const [isLoadingB2B2CMetrics, setIsLoadingB2B2CMetrics] = useState(false);
+  const [platformCompanies, setPlatformCompanies] = useState<
+    import('../services/companyService').PlatformCompanyListItem[]
+  >([]);
+  const [platformCompaniesLoading, setPlatformCompaniesLoading] = useState(false);
+  const [platformCompaniesError, setPlatformCompaniesError] = useState<string | null>(null);
+
+  const loadPlatformCompanies = async () => {
+    if (!auth.isPlatformSuperAdmin) return;
+    setPlatformCompaniesLoading(true);
+    setPlatformCompaniesError(null);
+    const { listCompaniesForPlatformSuperAdmin } = await import('../services/companyService');
+    const res = await listCompaniesForPlatformSuperAdmin();
+    if (res.ok) {
+      setPlatformCompanies(res.companies);
+      setStats((prev) => ({ ...prev, totalGyms: res.companies.length }));
+    } else if (res.error === 'rpc_not_deployed') {
+      setPlatformCompaniesError(
+        'RPC ausente — execute migrations/036_list_companies_platform_super_admin.sql no Supabase.',
+      );
+    } else if (res.error === 'unauthorized') {
+      setPlatformCompaniesError('Sem permissão (platform_super_admin).');
+    } else {
+      setPlatformCompaniesError('Lista indisponível — verifique migration 036 e o papel do usuário.');
+    }
+    setPlatformCompaniesLoading(false);
+  };
 
   useEffect(() => {
+    if (auth.loading) {
+      return;
+    }
+
     const loadDashboardData = async () => {
-      // Verificar se é desenvolvedor (deve ver dados de TODAS as academias)
-      const isDeveloper = user.username === 'Desenvolvedor' || user.username === 'dev123';
-      
-      // Verificar se é administrador padrão (Administrador ou Desenvolvedor)
-      const isDefaultAdmin = user.username === 'Administrador' || user.username === 'Desenvolvedor' || user.username === 'dev123' || user.gymRole === 'admin';
-      
-      // Determinar o gymId a usar
-      let gymIdToUse = user.gymId;
-      if (!gymIdToUse && isDefaultAdmin) {
-        // Para administradores padrão, usar gymId padrão
-        gymIdToUse = 'default-gym';
-      }
-      
-      // Permitir acesso para admins mesmo sem gymId
-      if (!gymIdToUse && !isDefaultAdmin) {
-        setError('Você não está associado a uma academia.');
+      const isDeveloper = isPlatformDeveloper;
+      const isDefaultAdmin = canManageGym || canPlatformOperations;
+
+      const resolveStaffGymId = (): string | null => {
+        if (isDefaultAdmin) {
+          return user.gymId || 'default-gym';
+        }
+        if (activeCompanyId && isAuthorizedStaffAt(activeCompanyId)) {
+          return activeCompanyId;
+        }
+        return null;
+      };
+
+      let gymIdToUse = resolveStaffGymId();
+
+      if (!gymIdToUse && !isDefaultAdmin && !isDeveloper) {
+        setError('Selecione uma academia ativa com permissão de equipe.');
         setIsLoading(false);
         return;
-      }
-      
-      // Garantir que admins sempre tenham um gymId (mesmo que seja o padrão)
-      if (isDefaultAdmin && !gymIdToUse) {
-        gymIdToUse = 'default-gym';
       }
 
       try {
@@ -219,10 +255,12 @@ const AdminDashboardPage: React.FC = () => {
           //   console.warn('Erro ao migrar alunos antigos:', error);
           // }
           
+          const localFallback =
+            isDefaultAdmin && gymIdToUse === 'default-gym';
           const [students, trainers, allUsers] = await Promise.all([
-            getAllStudents(gymIdToUse),
-            getAllTrainers(gymIdToUse),
-            getAllUsers(gymIdToUse),
+            getAllStudents(gymIdToUse!, { allowLocalFallback: localFallback }),
+            getAllTrainers(gymIdToUse!),
+            getAllUsers(gymIdToUse!),
           ]);
 
           // Calcular estatísticas
@@ -266,23 +304,25 @@ const AdminDashboardPage: React.FC = () => {
     };
 
     loadDashboardData();
+    void loadPlatformCompanies();
 
-    // Carregar uso de IA para o mês atual (apenas admins / dev)
     const loadAiUsage = async () => {
       try {
-        const isDeveloper =
-          user.username === 'Desenvolvedor' || user.username === 'dev123';
-        const isDefaultAdmin =
-          user.username === 'Administrador' ||
-          user.username === 'Desenvolvedor' ||
-          user.username === 'dev123' ||
-          user.gymRole === 'admin';
+        const isDeveloper = isPlatformDeveloper;
+        const isDefaultAdmin = canManageGym || canPlatformOperations;
 
         if (!isDeveloper && !isDefaultAdmin) {
           return;
         }
 
-        const gymIdToUse = user.gymId || (isDefaultAdmin ? 'default-gym' : '');
+        let gymIdToUse = '';
+        if (isDeveloper) {
+          gymIdToUse = user.gymId || (isDefaultAdmin ? 'default-gym' : '');
+        } else if (activeCompanyId && isAuthorizedStaffAt(activeCompanyId)) {
+          gymIdToUse = activeCompanyId;
+        } else if (isDefaultAdmin) {
+          gymIdToUse = user.gymId || 'default-gym';
+        }
         if (!gymIdToUse) return;
 
         const { fetchAiUsageSummary } = await import('../services/aiUsageService');
@@ -306,22 +346,27 @@ const AdminDashboardPage: React.FC = () => {
     };
 
     loadAiUsage();
-    
-    // Carregar configurações de API e assinaturas (apenas para desenvolvedor)
-    const isDeveloper = user.username === 'Desenvolvedor' || user.username === 'dev123';
-    if (isDeveloper) {
+
+    if (isPlatformDeveloper) {
       loadApiConfigs();
       loadSubscriptions();
       loadSubscriptionStats();
       loadSubscriptionHistory();
       loadB2B2CMetrics();
     }
-  }, [user.gymId, user.username, user.gymRole]);
+  }, [
+    user.gymId,
+    activeCompanyId,
+    auth.loading,
+    auth.isPlatformSuperAdmin,
+    isPlatformDeveloper,
+    canManageGym,
+    canPlatformOperations,
+    isAuthorizedStaffAt,
+  ]);
   
-  // Auto-refresh a cada 60 segundos (apenas para desenvolvedor)
   useEffect(() => {
-    const isDeveloper = user.username === 'Desenvolvedor' || user.username === 'dev123';
-    if (!isDeveloper) return;
+    if (!isPlatformDeveloper) return;
     
     const interval = setInterval(() => {
       loadSubscriptionStats(true); // Force refresh (ignora cache)
@@ -329,7 +374,7 @@ const AdminDashboardPage: React.FC = () => {
     }, 60000); // 60 segundos
     
     return () => clearInterval(interval);
-  }, [user.username]);
+  }, [isPlatformDeveloper]);
   
   // Função para carregar configurações de API
   const loadApiConfigs = async () => {
@@ -338,9 +383,7 @@ const AdminDashboardPage: React.FC = () => {
       const configs = await getAllGymsWithApiConfig();
       setGymsApiConfig(configs);
       
-      // Carregar chave global do .env (apenas para exibição, não editável)
-      const envKey = import.meta.env.VITE_GEMINI_API_KEY;
-      setGlobalApiKey(envKey ? `${envKey.substring(0, 10)}...${envKey.substring(envKey.length - 4)}` : 'Não configurada');
+      setGlobalApiKey('Descontinuada (BYOK por usuário — Fase 047.1)');
     } catch (error) {
       console.error('Erro ao carregar configurações de API:', error);
     } finally {
@@ -531,7 +574,7 @@ const AdminDashboardPage: React.FC = () => {
     const file = event.target.files?.[0];
     if (!file) return;
 
-    const isDefaultAdmin = user.username === 'Administrador' || user.username === 'Desenvolvedor';
+    const isDefaultAdmin = canManageGym || canPlatformOperations;
     const gymId = user.gymId || (isDefaultAdmin ? 'default-gym' : '');
 
     if (!gymId) {
@@ -618,8 +661,19 @@ const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  // Verificar permissões
-  if (!permissions.canViewAllData && !permissions.canManageGymSettings) {
+  if (adminGate === 'loading' || auth.loading) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 py-8">
+        <Card>
+          <div className="p-6 text-center">
+            <p className="text-slate-600 dark:text-slate-400">Verificando autorização...</p>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  if (adminGate === 'denied') {
     return (
       <div className="max-w-7xl mx-auto px-4 py-8">
         <Alert type="error" title="Acesso Negado">
@@ -651,10 +705,7 @@ const AdminDashboardPage: React.FC = () => {
     );
   }
 
-  // Se for desenvolvedor, mostrar dashboard focado em assinaturas e API
-  const isDeveloper = user.username === 'Desenvolvedor' || user.username === 'dev123';
-  
-  if (isDeveloper) {
+  if (isPlatformDeveloper) {
     // Usar estatísticas do Supabase (mais eficiente e preciso)
     const {
       totalGyms,
@@ -671,6 +722,16 @@ const AdminDashboardPage: React.FC = () => {
     
     return (
       <div className="max-w-7xl mx-auto space-y-4 sm:space-y-6 px-2 sm:px-4 py-4 sm:py-6">
+        {auth.isPlatformSuperAdmin && (
+          <PlatformCompaniesTable
+            companies={platformCompanies}
+            loading={platformCompaniesLoading}
+            error={platformCompaniesError}
+            onRefresh={() => void loadPlatformCompanies()}
+            compact
+          />
+        )}
+
         {/* Header */}
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
@@ -1451,6 +1512,16 @@ const AdminDashboardPage: React.FC = () => {
   // Dashboard original para outros administradores
   return (
     <div className="max-w-7xl mx-auto space-y-4 sm:space-y-6 px-2 sm:px-4 py-4 sm:py-6">
+      {auth.isPlatformSuperAdmin && (
+        <PlatformCompaniesTable
+          companies={platformCompanies}
+          loading={platformCompaniesLoading}
+          error={platformCompaniesError}
+          onRefresh={() => void loadPlatformCompanies()}
+          compact
+        />
+      )}
+
       {/* Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
@@ -1462,9 +1533,9 @@ const AdminDashboardPage: React.FC = () => {
       </div>
 
       {/* Estatísticas Principais */}
-      <div className={`grid grid-cols-1 sm:grid-cols-2 ${(user.username === 'Desenvolvedor' || user.username === 'dev123') ? 'lg:grid-cols-6' : 'lg:grid-cols-5'} gap-3 sm:gap-4`}>
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${isPlatformDeveloper ? 'lg:grid-cols-6' : 'lg:grid-cols-5'} gap-3 sm:gap-4`}>
         {/* Card: Total de Academias (apenas para desenvolvedor) */}
-        {(user.username === 'Desenvolvedor' || user.username === 'dev123') && (
+        {isPlatformDeveloper && (
           <Card>
             <div className="p-4 sm:p-6">
               <div className="flex items-center justify-between">
@@ -1664,6 +1735,36 @@ const AdminDashboardPage: React.FC = () => {
           Acesso Rápido
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+          {auth.isPlatformSuperAdmin && (
+            <Card className="group relative overflow-hidden hover:shadow-xl transition-all duration-300 border-2 border-transparent hover:border-emerald-500/50">
+              <div className="absolute inset-0 bg-gradient-to-br from-emerald-500/5 to-teal-500/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+              <div className="relative p-4 sm:p-6">
+                <div className="flex items-start gap-3 sm:gap-4 mb-4">
+                  <div className="bg-gradient-to-br from-emerald-100 to-emerald-200 dark:from-emerald-900/50 dark:to-emerald-800/50 p-2.5 sm:p-3 rounded-xl flex-shrink-0 shadow-md">
+                    <ShieldCheckIcon className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-600 dark:text-emerald-400" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-white truncate mb-1">
+                      Cadastrar academia
+                    </h3>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 line-clamp-2 mb-2">
+                      Provisionamento Painel Master com código de vínculo automático
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    window.location.hash = '#/platform-provision-company';
+                  }}
+                  className="w-full text-xs sm:text-sm py-2"
+                >
+                  Abrir cadastro
+                </Button>
+              </div>
+            </Card>
+          )}
+
           {/* Card: Gerenciar Alunos */}
           <Card className="group relative overflow-hidden hover:shadow-xl transition-all duration-300 border-2 border-transparent hover:border-primary-500/50">
             <div className="absolute inset-0 bg-gradient-to-br from-primary-500/5 to-emerald-500/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
@@ -1817,7 +1918,7 @@ const AdminDashboardPage: React.FC = () => {
                     e.stopPropagation();
                     try {
                       // Exportar dados dos alunos
-                      const isDefaultAdmin = user.username === 'Administrador' || user.username === 'Desenvolvedor';
+                      const isDefaultAdmin = canManageGym || canPlatformOperations;
                       const gymIdToUse = user.gymId || (isDefaultAdmin ? 'default-gym' : '');
                       if (!gymIdToUse) {
                         showError('Não foi possível exportar: academia não configurada');
@@ -2003,7 +2104,7 @@ const AdminDashboardPage: React.FC = () => {
       </div>
 
       {/* Seção: Controle de API por Academia - APENAS PARA DESENVOLVEDOR */}
-      {(user.username === 'Desenvolvedor' || user.username === 'dev123') && (
+      {isPlatformDeveloper && (
         <Card>
           <div className="p-4 sm:p-6">
             <div className="flex items-center justify-between mb-4">

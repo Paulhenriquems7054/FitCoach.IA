@@ -5,6 +5,7 @@
 
 import { getSupabaseClient } from './supabaseService';
 import { logger } from '../utils/logger';
+import { assertNoClientPaidActivation } from './billingSecurity';
 
 export type TipoRecarga = 'FitVoice20' | 'FitVoice60' | 'FitVoice120';
 
@@ -150,6 +151,7 @@ export async function processarRecargaPaga(
   recargaId: string,
   caktoTransactionId: string
 ): Promise<{ success: boolean; error?: string }> {
+  assertNoClientPaidActivation('processarRecargaPaga');
   try {
     const supabase = getSupabaseClient();
 

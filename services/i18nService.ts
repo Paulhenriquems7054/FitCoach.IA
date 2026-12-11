@@ -111,7 +111,7 @@ class I18nService {
       dashboard: {
         title: 'Dashboard',
         workouts: 'Treinos',
-        nutrition: 'Nutrição',
+        sessions: 'Sessões',
         progress: 'Progresso',
       },
     });
@@ -138,7 +138,7 @@ class I18nService {
       dashboard: {
         title: 'Dashboard',
         workouts: 'Workouts',
-        nutrition: 'Nutrition',
+        sessions: 'Sessions',
         progress: 'Progress',
       },
     });
@@ -165,7 +165,7 @@ class I18nService {
       dashboard: {
         title: 'Dashboard',
         workouts: 'Entrenamientos',
-        nutrition: 'Nutrición',
+        sessions: 'Sesiones',
         progress: 'Progreso',
       },
     });
@@ -192,7 +192,7 @@ class I18nService {
       dashboard: {
         title: 'Tableau de bord',
         workouts: 'Entraînements',
-        nutrition: 'Nutrition',
+        sessions: 'Sessions',
         progress: 'Progrès',
       },
     });

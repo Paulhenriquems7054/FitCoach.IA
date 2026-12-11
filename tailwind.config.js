@@ -23,7 +23,7 @@ export default {
       },
       colors: {
         primary: {
-          DEFAULT: 'var(--gym-primary, rgb(22 163 74))',
+          DEFAULT: 'var(--gym-primary, #10b981)',
           '50': 'var(--color-primary-50, #f0fdf4)',
           '100': 'var(--color-primary-100, #dcfce7)',
           '200': 'var(--color-primary-200, #bbf7d0)',

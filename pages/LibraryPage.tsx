@@ -4,18 +4,25 @@ import { getAvailableExercisesByGroup, getAvailableExercisesWithGifPaths } from 
 import { BookOpenIcon } from '../components/icons/BookOpenIcon';
 import { ExerciseGrid } from '../components/exercises/ExerciseGrid';
 import { ExerciseDetailsModal } from '../components/exercises/ExerciseDetailsModal';
-import { SimpleGifDisplay } from '../components/ui/SimpleGifDisplay';
+import { ExerciseMediaDisplay } from '../components/ui/ExerciseMediaDisplay';
 import type { ExerciseInfo } from '../types/exercise';
+import {
+  getGifLocalMaterializationHint,
+  probeLocalGifMaterialization,
+} from '../services/gifLocalMaterialization';
 
 const LibraryPage: React.FC = () => {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedGroup, setSelectedGroup] = useState<string>('');
     const [selectedExercise, setSelectedExercise] = useState<ExerciseInfo | null>(null);
     const [showModal, setShowModal] = useState(false);
+    const [gifSetupHint, setGifSetupHint] = useState<string | null>(null);
 
-    // Log sempre que a página é montada
     React.useEffect(() => {
-        console.log('[LibraryPage] 🎯 Página Biblioteca foi montada/carregada');
+        if (!import.meta.env.DEV) return;
+        void probeLocalGifMaterialization().then(() => {
+            setGifSetupHint(getGifLocalMaterializationHint());
+        });
     }, []);
 
     // Obter exercícios agrupados por grupo muscular (para filtros)
@@ -101,6 +108,11 @@ const LibraryPage: React.FC = () => {
 
     return (
         <div className="max-w-7xl mx-auto px-2 sm:px-4">
+            {gifSetupHint && (
+                <div className="max-w-3xl mx-auto mb-4 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-700 px-4 py-3 text-sm text-amber-900 dark:text-amber-100">
+                    {gifSetupHint}
+                </div>
+            )}
             <div className="text-center mb-6 sm:mb-8">
                 <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-slate-900 dark:text-white">
                     💪 Biblioteca de Exercícios
@@ -220,8 +232,9 @@ const LibraryPage: React.FC = () => {
                                                 {/* GIF Thumbnail - oculto quando modal está aberto */}
                                                 {exercise.gifPath && !showModal && (
                                                     <div className="flex-shrink-0 w-16 h-16 rounded overflow-hidden bg-slate-200 dark:bg-slate-700">
-                                                        <SimpleGifDisplay
-                                                            src={exercise.gifPath}
+                                                        <ExerciseMediaDisplay
+                                                            exerciseName={exercise.name}
+                                                            gifPath={exercise.gifPath}
                                                             alt={exercise.name}
                                                             className="w-full h-full"
                                                         />

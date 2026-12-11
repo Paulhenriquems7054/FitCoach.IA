@@ -41,8 +41,6 @@ const initialUser: User = {
   },
   dataPermissions: {
     allowWeightHistory: true,
-    allowMealPlans: true,
-    allowPhotoAnalysis: true,
     allowWorkoutData: true,
     allowChatHistory: true,
   },
@@ -55,13 +53,43 @@ const initialUser: User = {
 const loadStoredUser = async (): Promise<User | null> => {
   if (typeof window === 'undefined') return null;
   try {
-    // 1) Se existe sessão local (Administrador, Desenvolvedor, Aluno, etc.), priorizar IndexedDB
+    // 1) Sessão Supabase tem prioridade (claim academia, billing, RPCs usam auth.uid())
+    try {
+      const { getSupabaseClient, authService } = await import('../services/supabaseService');
+      const supabase = getSupabaseClient();
+      const { data: { user: authUser } } = await supabase.auth.getUser();
+
+      if (authUser) {
+        const supabaseUser = await authService.getCurrentUserProfile();
+
+        if (supabaseUser) {
+          await saveUser(supabaseUser);
+
+          return {
+            ...initialUser,
+            ...supabaseUser,
+            weightHistory: Array.isArray(supabaseUser.weightHistory)
+              ? supabaseUser.weightHistory
+              : initialUser.weightHistory,
+            completedChallengeIds: Array.isArray(supabaseUser.completedChallengeIds)
+              ? supabaseUser.completedChallengeIds
+              : initialUser.completedChallengeIds,
+          };
+        }
+      }
+    } catch (supabaseError) {
+      if (typeof window !== 'undefined' && (window as any).__logger) {
+        (window as any).__logger.warn('Não foi possível carregar do Supabase, usando IndexedDB local', 'UserContext', supabaseError);
+      } else {
+        console.warn('Não foi possível carregar do Supabase, usando IndexedDB local:', supabaseError);
+      }
+    }
+
+    // 2) Conta local/demo (IndexedDB) quando não há JWT Supabase
     const currentUsername = await getCurrentUsername();
     if (currentUsername && currentUsername.trim() !== '') {
       const storedUser = await getUserByUsername(currentUsername.trim());
       if (storedUser) {
-        // Verificar se o username do usuário encontrado corresponde ao current_username
-        // Isso evita carregar o usuário errado se houver múltiplos usuários
         if (storedUser.username === currentUsername.trim() || storedUser.nome === currentUsername.trim()) {
           return {
             ...initialUser,
@@ -74,38 +102,6 @@ const loadStoredUser = async (): Promise<User | null> => {
               : initialUser.completedChallengeIds,
           };
         }
-      }
-    }
-
-    // 2) Se não há sessão local, tentar carregar do Supabase (login por email/Paulo, etc.)
-    try {
-      const { getSupabaseClient, authService } = await import('../services/supabaseService');
-      const supabase = getSupabaseClient();
-      const { data: { user: authUser } } = await supabase.auth.getUser();
-      
-      if (authUser) {
-        const supabaseUser = await authService.getCurrentUserProfile();
-        
-        if (supabaseUser) {
-          // Salvar no IndexedDB local também para sincronização
-          await saveUser(supabaseUser);
-          
-          return {
-            ...initialUser,
-            ...supabaseUser,
-            weightHistory: Array.isArray(supabaseUser.weightHistory) ? supabaseUser.weightHistory : initialUser.weightHistory,
-            completedChallengeIds: Array.isArray(supabaseUser.completedChallengeIds)
-              ? supabaseUser.completedChallengeIds
-              : initialUser.completedChallengeIds,
-          };
-        }
-      }
-    } catch (supabaseError) {
-      // Se falhar ao carregar do Supabase, continuar com IndexedDB local
-      if (typeof window !== 'undefined' && (window as any).__logger) {
-        (window as any).__logger.warn('Não foi possível carregar do Supabase, usando IndexedDB local', 'UserContext', supabaseError);
-      } else {
-        console.warn('Não foi possível carregar do Supabase, usando IndexedDB local:', supabaseError);
       }
     }
     

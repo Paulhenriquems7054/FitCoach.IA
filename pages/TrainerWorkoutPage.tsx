@@ -8,8 +8,9 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Alert } from '../components/ui/Alert';
 import { useUser } from '../context/UserContext';
+import { useActiveCompany } from '../context/ActiveCompanyContext';
 import { useToast } from '../components/ui/Toast';
-import { usePermissions } from '../hooks/usePermissions';
+import { useAdminPageGate } from '../hooks/useAdminPageGate';
 import { getStudentsByGymId } from '../services/databaseService';
 import { getSupabaseClient } from '../services/supabaseService';
 import type { User, WellnessPlan, WorkoutDay, Exercise } from '../types';
@@ -18,8 +19,13 @@ import { logger } from '../utils/logger';
 
 const TrainerWorkoutPage: React.FC = () => {
     const { user: currentUser } = useUser();
+    const { activeCompanyId, isAuthorizedStaffAt } = useActiveCompany();
+    const tenantGymId =
+        activeCompanyId && isAuthorizedStaffAt(activeCompanyId)
+            ? activeCompanyId
+            : currentUser.gymId ?? null;
     const { showSuccess, showError } = useToast();
-    const permissions = usePermissions();
+    const trainerGate = useAdminPageGate('trainer_tools');
     const [students, setStudents] = useState<User[]>([]);
     const [selectedStudent, setSelectedStudent] = useState<User | null>(null);
     const [workoutPlan, setWorkoutPlan] = useState<WellnessPlan | null>(null);
@@ -27,28 +33,24 @@ const TrainerWorkoutPage: React.FC = () => {
     const [isSaving, setIsSaving] = useState(false);
     const [isEditing, setIsEditing] = useState(false);
 
-    // Verificar se é trainer
-    const isTrainer = currentUser.gymRole === 'trainer';
-    const isAdmin = currentUser.gymRole === 'admin' || currentUser.username === 'Administrador' || currentUser.username === 'Desenvolvedor';
-
     useEffect(() => {
-        if (!isTrainer && !isAdmin) {
+        if (trainerGate !== 'allowed') {
             setIsLoading(false);
             return;
         }
 
         loadStudents();
-    }, [currentUser.gymId, isTrainer, isAdmin]);
+    }, [tenantGymId, trainerGate]);
 
     const loadStudents = async () => {
-        if (!currentUser.gymId) {
+        if (!tenantGymId) {
             setIsLoading(false);
             return;
         }
 
         try {
             setIsLoading(true);
-            const studentsList = await getStudentsByGymId(currentUser.gymId);
+            const studentsList = await getStudentsByGymId(tenantGymId);
             setStudents(studentsList);
         } catch (error) {
             logger.error('Erro ao carregar alunos', 'TrainerWorkoutPage', error);
@@ -135,7 +137,7 @@ const TrainerWorkoutPage: React.FC = () => {
                     .insert({
                         user_id: selectedStudent.id,
                         plan_data: plan,
-                        gym_id: currentUser.gymId || null,
+                        gym_id: tenantGymId,
                     });
 
                 if (error) throw error;
@@ -161,7 +163,19 @@ const TrainerWorkoutPage: React.FC = () => {
         setIsEditing(true);
     };
 
-    if (!isTrainer && !isAdmin) {
+    if (trainerGate === 'loading') {
+        return (
+            <div className="max-w-7xl mx-auto px-4 py-8">
+                <Card>
+                    <div className="p-6 text-center">
+                        <p className="text-slate-600 dark:text-slate-400">Verificando autorização...</p>
+                    </div>
+                </Card>
+            </div>
+        );
+    }
+
+    if (trainerGate === 'denied') {
         return (
             <div className="max-w-7xl mx-auto px-4 py-8">
                 <Alert type="error" title="Acesso Negado">

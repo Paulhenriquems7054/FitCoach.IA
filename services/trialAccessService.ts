@@ -8,7 +8,7 @@ import { getAccountType } from '../utils/accountType';
 import { getSupabaseClient } from './supabaseService';
 import { logger } from '../utils/logger';
 
-export type Feature = 'voice' | 'chat' | 'meal_plan' | 'photo_analysis' | 'workout' | 'dashboard' | 'admin';
+export type Feature = 'voice' | 'chat' | 'workout' | 'dashboard' | 'admin';
 
 export interface AccessCheckResult {
   allowed: boolean;
@@ -33,26 +33,11 @@ export async function updateTrialStatus(user: User): Promise<User> {
   
   // Se trial expirou e status ainda não está como 'expired', atualizar
   if (now > trialEndDate && user.subscriptionStatus !== 'expired' && user.subscriptionStatus !== 'active') {
-    const supabase = getSupabaseClient();
-    
-    try {
-      const { error } = await supabase
-        .from('users')
-        .update({ 
-          subscription_status: 'expired',
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', user.id);
-      
-      if (error) {
-        logger.error('Erro ao atualizar status de trial expirado', 'trialAccessService', error);
-      } else {
-        logger.info(`Trial expirado para usuário ${user.username}, status atualizado para 'expired'`, 'trialAccessService');
-        return { ...user, subscriptionStatus: 'expired' };
-      }
-    } catch (error) {
-      logger.error('Erro ao atualizar status de trial', 'trialAccessService', error);
-    }
+    logger.info(
+      `Trial expirado localmente para ${user.username}; subscription_status é autoritativo no servidor (migration 012)`,
+      'trialAccessService'
+    );
+    return { ...user, subscriptionStatus: 'expired' };
   }
   
   return user;
@@ -123,7 +108,7 @@ export async function checkAccess(user: User, feature: Feature): Promise<AccessC
     // Apenas visualização de dados históricos (opcional) e tela de pagamento
     if (accountType === 'individual') {
       // Bloquear TODAS as funcionalidades principais
-      if (['voice', 'chat', 'meal_plan', 'photo_analysis', 'workout'].includes(feature)) {
+      if (['voice', 'chat', 'workout'].includes(feature)) {
         return {
           allowed: false,
           reason: 'trial_expired',

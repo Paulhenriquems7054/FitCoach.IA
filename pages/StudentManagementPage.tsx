@@ -10,6 +10,8 @@ import { Alert } from '../components/ui/Alert';
 import { useToast } from '../components/ui/Toast';
 import { useUser } from '../context/UserContext';
 import { usePermissions } from '../hooks/usePermissions';
+import { useAuthorizationFlags } from '../hooks/useAuthorizationFlags';
+import { useAdminPageGate } from '../hooks/useAdminPageGate';
 import {
     createStudent,
     createTrainer,
@@ -29,15 +31,20 @@ import { EyeIcon } from '../components/icons/EyeIcon';
 import { EyeSlashIcon } from '../components/icons/EyeSlashIcon';
 import { getCompanyByUserId, getCompanyLicenseStats, type Company } from '../services/companyService';
 import { createInvite, getInviteUsageHistory, type InviteUsageHistory } from '../services/inviteService';
+import { AcademyJoinCodeAdmin } from '../components/AcademyJoinCodeAdmin';
 import { logger } from '../utils/logger';
 import { getAccountType } from '../utils/accountType';
 import { getPersonalTrainerClients, getPersonalTrainerActivationCode, getPersonalTrainerStats, type PersonalTrainerClient } from '../services/personalTrainerService';
 import { loadGymConfig } from '../services/gymConfigService';
+import { useActiveCompany } from '../context/ActiveCompanyContext';
 
 const StudentManagementPage: React.FC = () => {
     const { user: currentUser } = useUser();
+    const { activeCompanyId, isAuthorizedStaffAt } = useActiveCompany();
     const { showSuccess, showError, showWarning } = useToast();
     const permissions = usePermissions();
+    const staffGate = useAdminPageGate('gym_staff');
+    const auth = useAuthorizationFlags();
     const accountType = getAccountType(currentUser);
     const mountedRef = useRef(true);
     const [students, setStudents] = useState<User[]>([]);
@@ -147,26 +154,24 @@ const StudentManagementPage: React.FC = () => {
         };
     }, []);
 
-    // Função helper para obter gymId (tenta do user, senão busca da academia salva)
+  const isDefaultAdmin = auth.canPlatformOperations;
+
+    /** Tenant ativo com vínculo staff validado (sem fallback silencioso de gym_id). */
     const getGymId = (): string | null => {
-        // Se o usuário tem gymId, usar ele
-        if (currentUser.gymId) {
-            return currentUser.gymId;
+        if (isDefaultAdmin) {
+            const savedGym = loadGymConfig();
+            if (savedGym?.id) return savedGym.id;
+            return currentUser.gymId || null;
         }
-        
-        // Se não tem, tentar buscar da academia salva no localStorage
-        const savedGym = loadGymConfig();
-        if (savedGym && savedGym.id) {
-            logger.info(`Usando gymId da academia salva: ${savedGym.id}`, 'StudentManagementPage');
-            return savedGym.id;
+        if (activeCompanyId && isAuthorizedStaffAt(activeCompanyId)) {
+            return activeCompanyId;
         }
-        
         return null;
     };
 
     const loadUsers = async () => {
         // Se for Administrador ou Desenvolvedor padrão, pode ver todos os usuários
-        const isDefaultAdmin = currentUser.username === 'Administrador' || currentUser.username === 'Desenvolvedor';
+        const isDefaultAdmin = auth.canPlatformOperations;
         
         // Tentar obter gymId (do user ou da academia salva)
         const gymId = getGymId();
@@ -185,7 +190,9 @@ const StudentManagementPage: React.FC = () => {
             
             const gymIdToUse = isDefaultAdmin ? 'default-gym' : gymId!;
             const [studentsData, trainersData, receptionistsData] = await Promise.all([
-                getAllStudents(gymIdToUse),
+                getAllStudents(gymIdToUse, {
+                    allowLocalFallback: isDefaultAdmin && gymIdToUse === 'default-gym',
+                }),
                 getAllTrainers(gymIdToUse),
                 getAllReceptionists(gymIdToUse),
             ]);
@@ -236,7 +243,7 @@ const StudentManagementPage: React.FC = () => {
         if (!mountedRef.current) return;
 
         // Verificar se é Administrador ou Desenvolvedor padrão
-        const isDefaultAdmin = currentUser.username === 'Administrador' || currentUser.username === 'Desenvolvedor';
+        const isDefaultAdmin = auth.canPlatformOperations;
         
         // Tentar obter gymId (do user ou da academia salva)
         const gymId = getGymId();
@@ -313,7 +320,7 @@ const StudentManagementPage: React.FC = () => {
         if (!mountedRef.current) return;
 
         // Verificar se é Administrador ou Desenvolvedor padrão
-        const isDefaultAdmin = currentUser.username === 'Administrador' || currentUser.username === 'Desenvolvedor';
+        const isDefaultAdmin = auth.canPlatformOperations;
         
         // Tentar obter gymId (do user ou da academia salva)
         const gymId = getGymId();
@@ -373,7 +380,7 @@ const StudentManagementPage: React.FC = () => {
         if (!mountedRef.current) return;
 
         // Verificar se é Administrador ou Desenvolvedor padrão
-        const isDefaultAdmin = currentUser.username === 'Administrador' || currentUser.username === 'Desenvolvedor';
+        const isDefaultAdmin = auth.canPlatformOperations;
         
         // Tentar obter gymId (do user ou da academia salva)
         const gymId = getGymId();
@@ -764,7 +771,7 @@ const StudentManagementPage: React.FC = () => {
         if (!mountedRef.current) return;
 
         // Verificar se é Administrador ou Desenvolvedor padrão
-        const isDefaultAdmin = currentUser.username === 'Administrador' || currentUser.username === 'Desenvolvedor';
+        const isDefaultAdmin = auth.canPlatformOperations;
         
         // Tentar obter gymId (do user ou da academia salva)
         const gymId = getGymId();
@@ -889,7 +896,19 @@ const StudentManagementPage: React.FC = () => {
         }
     };
 
-    if (!permissions.canViewStudents) {
+    if (staffGate === 'loading') {
+        return (
+            <div className="container mx-auto px-4 py-8">
+                <Card>
+                    <div className="p-6 text-center">
+                        <p className="text-slate-600 dark:text-slate-400">Verificando autorização...</p>
+                    </div>
+                </Card>
+            </div>
+        );
+    }
+
+    if (staffGate === 'denied' || !permissions.canViewStudents) {
         return (
             <div className="container mx-auto px-4 py-8">
                 <Alert type="error" title="Acesso Negado">
@@ -1165,6 +1184,13 @@ const StudentManagementPage: React.FC = () => {
 
             {/* Método Principal: Convites */}
             {permissions.canCreateStudents && (currentUser?.gymId || getGymId()) && (
+                <>
+                {company?.id && (
+                    <div className="mb-6">
+                        <AcademyJoinCodeAdmin companyId={company.id} />
+                    </div>
+                )}
+
                 <Card className="mb-6 bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-800/30 dark:to-slate-900/30 border-2 border-slate-200 dark:border-slate-700">
                     <div className="p-6">
                         <div className="flex items-start gap-3 mb-4">
@@ -1173,43 +1199,13 @@ const StudentManagementPage: React.FC = () => {
                             </div>
                             <div className="flex-1">
                                 <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
-                                    Método Recomendado: Convites
+                                    Convite de equipe (personal)
                                 </h2>
                                 <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
-                                    Gere links de convite para que alunos, treinadores e recepcionistas façam seu próprio cadastro. 
-                                    <strong className="text-slate-900 dark:text-slate-100"> Recomendado para a maioria dos casos.</strong>
+                                    Alunos usam o <strong>código compartilhado</strong> acima em #/academy-join após o login.
+                                    Convites individuais permanecem apenas para personal/equipe, quando aplicável.
                                 </p>
                                 <div className="flex flex-wrap gap-3">
-                                    <Button
-                                        variant="primary"
-                                        onClick={async () => {
-                                            if (!mountedRef.current) return;
-                                            try {
-                                                const gymId = getGymId();
-                                                if (!gymId) {
-                                                    showError('Você precisa estar associado a uma academia. Configure a academia primeiro em Configurações da Academia.');
-                                                    return;
-                                                }
-                                                logger.info('Gerando convite para aluno', 'StudentManagementPage');
-                                                const result = await createInvite(gymId, currentUser.id!, 'student');
-                                                const link = `${window.location.origin}/#/login?invite=${result.code}`;
-                                                if (mountedRef.current) {
-                                                    setInviteStudentLink(link);
-                                                    if (navigator.clipboard && navigator.clipboard.writeText) {
-                                                        navigator.clipboard.writeText(link).catch(() => {});
-                                                    }
-                                                    showSuccess('Convite para aluno gerado! Link copiado para a área de transferência.');
-                                                }
-                                            } catch (error) {
-                                                logger.error('Erro ao gerar convite de aluno', 'StudentManagementPage', error);
-                                                if (mountedRef.current) {
-                                                    showError('Erro ao gerar convite de aluno. Tente novamente.');
-                                                }
-                                            }
-                                        }}
-                                    >
-                                        🔗 Gerar Convite Aluno
-                                    </Button>
                                     {permissions.canCreateTrainers && (
                                         <Button
                                             variant="primary"
@@ -1397,6 +1393,7 @@ const StudentManagementPage: React.FC = () => {
                         )}
                     </div>
                 </Card>
+                </>
             )}
 
             {/* Método Alternativo: Criação Manual */}

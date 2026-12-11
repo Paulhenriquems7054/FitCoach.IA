@@ -14,7 +14,7 @@ export default defineConfig(({ mode }) => {
       server: {
         port: 3000,
         host: '0.0.0.0',
-        strictPort: true, // SEMPRE usar porta 3000 - o script kill-port-3000.ps1 garante que está livre
+        strictPort: false, // Se 3000 estiver presa (ex.: Node sessão 0), usa 3001 — prefira npm run kill:ports
         // Forçar fechamento limpo de conexões
         force: false,
         open: true, // Abre o navegador automaticamente
@@ -131,6 +131,45 @@ export default defineConfig(({ mode }) => {
         strictPort: true // SEMPRE usar porta 3000
       },
       plugins: [
+        {
+          name: 'openGym-catalogue-media',
+          configureServer(server) {
+            if (env.VITE_OPENGYM_MEDIA_TARGET) return;
+            const mediaRoot = path.join(__dirname, 'openGym-main', 'catalogue', 'media');
+            if (!fs.existsSync(mediaRoot)) return;
+
+            const routes: Record<string, [string, string, string]> = {
+              '/exercise-media/still/': ['still', '.webp', 'image/webp'],
+              '/exercise-media/clip/': ['clip', '.mp4', 'video/mp4'],
+            };
+
+            server.middlewares.use((req, res, next) => {
+              const prefix = Object.keys(routes).find((p) => req.url?.startsWith(p));
+              if (!prefix) return next();
+
+              const [subdir, ext, contentType] = routes[prefix];
+              const rawName = decodeURIComponent(req.url!.slice(prefix.length).split('?')[0]);
+              if (!/^\d{4,5}\.(webp|mp4)$/.test(rawName) || !rawName.endsWith(ext)) {
+                res.statusCode = 404;
+                res.end();
+                return;
+              }
+
+              const filePath = path.join(mediaRoot, subdir, rawName);
+              if (!fs.existsSync(filePath)) {
+                res.statusCode = 404;
+                res.end();
+                return;
+              }
+
+              res.setHeader('Content-Type', contentType);
+              if (mode === 'development') {
+                res.setHeader('Cache-Control', 'no-cache');
+              }
+              res.end(fs.readFileSync(filePath));
+            });
+          },
+        },
         react(),
         // Remove console.log, console.info, console.debug apenas em produção
         ...(mode === 'production' 
@@ -141,6 +180,7 @@ export default defineConfig(({ mode }) => {
         {
           name: 'disable-service-worker-dev',
           configureServer(server) {
+            let gitLfsGifWarned = false;
             // Middleware simplificado - apenas corrigir case sensitivity e deixar o Vite servir
             server.middlewares.use((req, res, next) => {
               // Interceptar /api/ai/usage em desenvolvimento e retornar dados vazios
@@ -237,8 +277,22 @@ self.addEventListener('fetch', () => {
                 // Verificar se o arquivo existe
                 try {
                   if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-                    // Ler e servir o arquivo diretamente
                     const fileContent = fs.readFileSync(filePath);
+                    const head = fileContent.subarray(0, 60).toString('utf8');
+                    if (head.startsWith('version https://git-lfs.github.com/spec/v1')) {
+                      if (mode === 'development' && !gitLfsGifWarned) {
+                        gitLfsGifWarned = true;
+                        console.warn(
+                          '[Vite] public/GIFS contém ponteiros Git LFS (não são GIFs reais). ' +
+                          'Rode: git lfs pull — ou configure VITE_GIF_CDN_URL no .env.local (igual Vercel).',
+                        );
+                      }
+                      res.statusCode = 404;
+                      res.setHeader('Content-Type', 'text/plain');
+                      res.setHeader('X-Git-LFS-Pointer', '1');
+                      res.end('Git LFS pointer — run git lfs pull');
+                      return;
+                    }
                     res.setHeader('Content-Type', 'image/gif');
                     res.setHeader('Accept-Ranges', 'bytes');
                     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -287,7 +341,13 @@ self.addEventListener('fetch', () => {
                         // Ignorar erro de leitura de diretório
                       }
                       
-                      console.warn(`[Vite] GIF não encontrado: ${filePath} (URL: ${req.url}, decoded: ${decodedUrl})`);
+                      if (mode === 'development') {
+                        console.warn(`[Vite] GIF não encontrado: ${filePath} (URL: ${req.url}, decoded: ${decodedUrl})`);
+                      }
+                      res.statusCode = 404;
+                      res.setHeader('Content-Type', 'text/plain');
+                      res.end('GIF not found');
+                      return;
                     }
                   }
                 } catch (error) {
@@ -315,12 +375,12 @@ self.addEventListener('fetch', () => {
       define: {
         // Definir process.env para compatibilidade (mas preferir import.meta.env)
         'process.env': JSON.stringify({
-          API_KEY: env.VITE_GEMINI_API_KEY || '',
-          GEMINI_API_KEY: env.VITE_GEMINI_API_KEY || '',
+          API_KEY: '',
+          GEMINI_API_KEY: '',
         }),
-        'process.env.API_KEY': JSON.stringify(env.VITE_GEMINI_API_KEY || ''),
-        'process.env.GEMINI_API_KEY': JSON.stringify(env.VITE_GEMINI_API_KEY || ''),
-        'import.meta.env.VITE_GEMINI_API_KEY': JSON.stringify(env.VITE_GEMINI_API_KEY || '')
+        'process.env.API_KEY': JSON.stringify(''),
+        'process.env.GEMINI_API_KEY': JSON.stringify(''),
+        'import.meta.env.VITE_GEMINI_API_KEY': JSON.stringify('')
       },
       resolve: {
         alias: {

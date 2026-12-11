@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Card } from './ui/Card';
 import { Button } from './ui/Button';
 import { Alert } from './ui/Alert';
-import { authFlowService, authService } from '../services/supabaseService';
+import { authService } from '../services/supabaseService';
 import { useUser } from '../context/UserContext';
 import { useToast } from './ui/Toast';
 import { EyeIcon } from './icons/EyeIcon';
@@ -11,13 +11,11 @@ import { useRouter } from '../hooks/useRouter';
 import { logger } from '../utils/logger';
 
 interface LoginOrRegisterProps {
-  couponCode?: string; // Opcional: código de convite
   onSuccess: () => void;
   onBack?: () => void;
 }
 
 export const LoginOrRegister: React.FC<LoginOrRegisterProps> = ({ 
-  couponCode, 
   onSuccess,
   onBack 
 }) => {
@@ -245,49 +243,13 @@ export const LoginOrRegister: React.FC<LoginOrRegisterProps> = ({
     setIsLoading(true);
 
     try {
-      let result;
-      
-      // Se houver código de convite, usar registerWithInvite
-      if (couponCode && couponCode.trim()) {
-        result = await authFlowService.registerWithInvite(
-          username.trim(),
-          password,
-          {
-            nome: name.trim(),
-            email: email.trim(),
-            idade: 0,
-            genero: 'Masculino',
-            peso: 0,
-            altura: 0,
-            objetivo: 'perder peso' as any,
-            points: 0,
-            disciplineScore: 0,
-            completedChallengeIds: [],
-            isAnonymized: false,
-            weightHistory: [],
-            role: 'user',
-            subscription: 'free',
-          },
-          couponCode.trim()
-        );
-      } else {
-        // Cadastro sem cupom (free)
-        const userProfile = await authService.signUp(email.trim(), password);
-        result = { user: userProfile };
-      }
+      const userProfile = await authService.signUp(email.trim(), password);
 
-      // Validar se o usuário foi retornado corretamente
-      if (!result || !result.user) {
-        throw new Error('Erro ao criar conta: usuário não foi retornado');
-      }
-
-      // Validar campos obrigatórios do usuário
-      if (!result.user.id || !result.user.nome) {
+      if (!userProfile?.id || !userProfile.nome) {
         throw new Error('Erro ao criar conta: dados do usuário incompletos');
       }
 
-      // Definir o usuário no contexto
-      setUser(result.user);
+      setUser(userProfile);
       showToast('Conta criada com sucesso!', 'success');
       
       // Aguardar um pouco antes de chamar onSuccess para garantir que o usuário foi definido

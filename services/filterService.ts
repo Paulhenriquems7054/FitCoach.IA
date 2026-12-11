@@ -9,6 +9,7 @@ import { getAppSetting, saveAppSetting } from './databaseService';
 export interface Filter {
   id: string;
   name: string;
+  /** recipe | meal: filtros salvos legados; novos filtros devem usar workout | progress | community */
   type: 'workout' | 'recipe' | 'meal' | 'progress' | 'community';
   conditions: FilterCondition[];
   createdAt: string;

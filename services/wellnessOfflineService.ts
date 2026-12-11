@@ -254,18 +254,18 @@ function getWeightLossPlan(user: User, nivel: string, imc: number): WellnessPlan
     ];
 
     const dicas_adicionais = `Para ${user.nome}, com objetivo de perder peso:
-1. Mantenha um déficit calórico moderado (15-20%) combinado com atividade física regular.
-2. Priorize proteínas magras e vegetais em todas as refeições.
-3. Durma 7-9 horas por noite para otimizar recuperação e controle hormonal.
+1. Combine treino de força com cardio em intensidade moderada, 3-5x por semana.
+2. Priorize progressão de carga com técnica correta antes de aumentar volume.
+3. Durma 7-9 horas por noite para recuperação muscular e performance.
 4. Beba pelo menos ${Math.round(user.peso * 35)}ml de água por dia (aproximadamente ${Math.round(user.peso * 35 / 1000)} litros).
-5. Faça refeições a cada 3-4 horas para manter metabolismo ativo.`;
+5. Respeite dias de descanso ativo entre sessões mais intensas.`;
 
     const dicas_inteligentes: WellnessTips = {
         hidratacao: `Com ${user.peso}kg, recomendo beber aproximadamente ${Math.round(user.peso * 35 / 1000)} litros de água por dia. Aumente para ${Math.round(user.peso * 40 / 1000)} litros nos dias de treino intenso.`,
         horario_treino: `Para perda de peso, treine preferencialmente pela manhã (6h-10h) quando o metabolismo está mais ativo. Se não for possível, qualquer horário é válido - o importante é ser consistente.`,
         descanso: `Com ${nivel} nível de condicionamento, respeite os dias de descanso. Se sentir fadiga excessiva, reduza a intensidade ou adicione um dia extra de descanso.`,
-        sono: `Durma 7-9 horas por noite. Sono adequado regula hormônios que controlam fome (grelina/leptina) e é essencial para recuperação muscular.`,
-        nutricao: `Priorize proteínas (${Math.round(user.peso * 1.6)}-${Math.round(user.peso * 2)}g por dia) para preservar massa muscular durante o déficit. Consuma carboidratos principalmente antes e depois dos treinos.`
+        sono: `Durma 7-9 horas por noite. Sono adequado é essencial para recuperação muscular e consistência nos treinos.`,
+        recuperacao: `Após treinos intensos, faça alongamento leve e caminhada de 10-15 min. Espaçe sessões pesadas do mesmo grupo muscular em pelo menos 48h.`,
     };
 
     return {
@@ -412,18 +412,18 @@ function getMuscleGainPlan(user: User, nivel: string, imc: number): WellnessPlan
     ];
 
     const dicas_adicionais = `Para ${user.nome}, com objetivo de ganhar massa muscular:
-1. Mantenha superávit calórico de 10-15% (aproximadamente ${Math.round(user.peso * 35 * 1.1)}-${Math.round(user.peso * 35 * 1.15)} calorias por dia).
-2. Consuma ${Math.round(user.peso * 2)}g de proteína por kg de peso corporal (${Math.round(user.peso * 2)}g por dia).
-3. Priorize carboidratos complexos para energia e recuperação.
-4. Durma 8-9 horas por noite - crescimento muscular acontece durante o sono.
-5. Progressão é chave: aumente carga ou repetições semanalmente.`;
+1. Priorize exercícios compostos com sobrecarga progressiva.
+2. Mantenha volume adequado: 10-20 séries por grupo muscular por semana.
+3. Inclua aquecimento específico e mobilidade antes das sessões.
+4. Durma 8-9 horas por noite — adaptações ocorrem na recuperação.
+5. Progressão é chave: aumente carga ou repetições quando a técnica estiver sólida.`;
 
     const dicas_inteligentes: WellnessTips = {
         hidratacao: `Com treinos intensos, beba ${Math.round(user.peso * 40 / 1000)}-${Math.round(user.peso * 45 / 1000)} litros de água por dia. Hidratação adequada é crucial para performance e recuperação.`,
         horario_treino: `Para ganho de massa, treine preferencialmente entre 14h-18h quando a força e testosterona estão em pico. Evite treinar muito tarde (após 21h) para não afetar o sono.`,
         descanso: `Com treinos de alta intensidade, descanse 48-72h entre treinar o mesmo grupo muscular. ${nivel === 'iniciante' ? 'Como iniciante, comece com 3-4 treinos por semana.' : 'Você pode treinar 5-6 dias por semana.'}`,
         sono: `Durma 8-9 horas por noite. Sono profundo é quando ocorre a maior liberação de hormônio do crescimento (GH) e testosterona, essenciais para ganho de massa.`,
-        nutricao: `Consuma ${Math.round(user.peso * 2)}g de proteína diariamente, distribuída em 4-6 refeições. Carboidratos devem ser consumidos antes (energia) e depois (recuperação) dos treinos.`
+        recuperacao: `Use deload a cada 4-6 semanas ou quando a fadiga acumular. Inclua mobilidade e sono de qualidade para suportar o volume de treino.`,
     };
 
     return {
@@ -547,9 +547,9 @@ function getMaintenancePlan(user: User, nivel: string, imc: number): WellnessPla
         },
     ];
 
-    const dicas_adicionais = `Para ${user.nome}, mantendo peso saudável:
-1. Mantenha balanço calórico (consuma aproximadamente ${Math.round(user.peso * 30)} calorias por dia).
-2. Priorize alimentos nutritivos e variados.
+    const dicas_adicionais = `Para ${user.nome}, mantendo condicionamento:
+1. Alterne treinos de força e cardio ao longo da semana.
+2. Varie estímulos a cada 4-8 semanas para evitar platô.
 3. Mantenha atividade física regular (4-5 vezes por semana).
 4. Durma 7-8 horas por noite.
 5. Hidrate-se adequadamente (${Math.round(user.peso * 35 / 1000)} litros de água por dia).`;
@@ -559,7 +559,7 @@ function getMaintenancePlan(user: User, nivel: string, imc: number): WellnessPla
         horario_treino: `Para manutenção, qualquer horário funciona. Escolha o que se encaixa melhor na sua rotina e seja consistente.`,
         descanso: `Com ${nivel} nível, mantenha 1-2 dias de descanso por semana. Ouça seu corpo e ajuste conforme necessário.`,
         sono: `Durma 7-8 horas por noite para manter saúde geral, energia e recuperação adequada.`,
-        nutricao: `Mantenha dieta equilibrada com foco em alimentos integrais. Consuma proteínas (${Math.round(user.peso * 1.5)}g por dia), carboidratos complexos e gorduras saudáveis.`
+        recuperacao: `Combine treinos moderados com caminhadas leves nos dias off. Evite treinar o mesmo padrão de movimento em dias consecutivos sem descanso.`,
     };
 
     return {

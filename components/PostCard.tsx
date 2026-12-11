@@ -76,7 +76,7 @@ export const PostCard: React.FC<PostCardProps> = ({
     switch (type) {
       case 'progress': return 'Progresso';
       case 'workout': return 'Treino';
-      case 'meal': return 'Refeição';
+      case 'meal': return 'Registro (legado)';
       case 'achievement': return 'Conquista';
       case 'motivation': return 'Motivação';
       case 'question': return 'Pergunta';

@@ -7,7 +7,12 @@ import { useTheme } from '../context/ThemeContext';
 import { useUser } from '../context/UserContext';
 import { Goal } from '../types';
 import { clearLoginSession } from '../services/databaseService';
+import { clearActiveCompanySession } from '../services/consumptionCompanyContext';
+import { clearClientAuthorizationCaches } from '../auth/authorizationClientCaches';
+import { clearStudentAiLocalUiState } from '../services/studentAiLocalUi';
+import { HatContextSwitcher } from './auth/HatContextSwitcher';
 import { Avatar } from './ui/Avatar';
+import { ActiveCompanySelector } from './ActiveCompanySelector';
 
 interface HeaderProps {
   onMenuToggle: () => void;
@@ -26,6 +31,9 @@ const Header: React.FC<HeaderProps> = ({ onMenuToggle, sidebarOpen = false }) =>
     if (window.confirm('Tem certeza que deseja sair do sistema? Todos os dados locais serão mantidos.')) {
       // Limpar sessão de login
       await clearLoginSession();
+      clearActiveCompanySession();
+      clearClientAuthorizationCaches();
+      clearStudentAiLocalUiState(user?.id);
       
       // Limpar dados do usuário (resetar para usuário padrão)
       setUser({
@@ -93,6 +101,8 @@ const Header: React.FC<HeaderProps> = ({ onMenuToggle, sidebarOpen = false }) =>
 
           {/* Right side buttons */}
           <div className="absolute right-0 flex items-center gap-1 sm:gap-2">
+            <HatContextSwitcher />
+            <ActiveCompanySelector />
             {/* User Avatar - Link to profile */}
             {user.nome && (
               <a

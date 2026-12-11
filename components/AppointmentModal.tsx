@@ -123,8 +123,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
               className="w-full px-3 py-2 text-sm sm:text-base border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
             >
               <option value="workout">Treino</option>
-              <option value="nutrition">Nutrição</option>
-              <option value="consultation">Consulta</option>
+              <option value="consultation">Consultoria de treino</option>
               <option value="other">Outro</option>
             </select>
           </div>

@@ -1,6 +1,6 @@
 /**
  * Serviço de Marketplace
- * Venda de treinos/receitas, pagamentos, royalties
+ * Venda de treinos, pagamentos, royalties (itens recipe/meal-plan: somente leitura de dados legados)
  */
 
 import { logger } from '../utils/logger';

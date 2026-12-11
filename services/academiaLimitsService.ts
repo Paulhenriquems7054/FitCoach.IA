@@ -42,16 +42,23 @@ export interface UsoAluno {
 export async function verificarLimiteAntesUso(
   userId: string,
   tipoUso: TipoUso,
-  quantidade: number = 1
+  quantidade: number = 1,
+  companyId?: string | null,
 ): Promise<LimiteVerificado> {
   try {
     const supabase = getSupabaseClient();
 
-    // Chamar função RPC do Supabase que faz toda a verificação
+    const { resolveValidatedStudentCompanyId } = await import('./consumptionCompanyContext');
+    const resolvedCompanyId =
+      companyId !== undefined && companyId !== null
+        ? companyId
+        : await resolveValidatedStudentCompanyId(null);
+
     const { data, error } = await supabase.rpc('verificar_limite_antes_uso', {
       p_user_id: userId,
       p_tipo_uso: tipoUso,
-      p_quantidade: quantidade
+      p_quantidade: quantidade,
+      p_company_id: resolvedCompanyId,
     });
 
     if (error) {
@@ -101,87 +108,60 @@ export async function verificarLimiteAntesUso(
 export async function consumirUso(
   userId: string,
   tipoUso: TipoUso,
-  quantidade: number = 1
-): Promise<{ success: boolean; error?: string }> {
+  quantidade: number = 1,
+  companyId?: string | null,
+): Promise<{ success: boolean; error?: string; code?: string }> {
   try {
     const supabase = getSupabaseClient();
 
-    // Verificar se pode usar ANTES de consumir
-    const verificacao = await verificarLimiteAntesUso(userId, tipoUso, quantidade);
-    
-    if (!verificacao.podeUsar) {
+    const { data: sessionData } = await supabase.auth.getUser();
+    const authId = sessionData?.user?.id;
+    if (!authId || authId !== userId) {
+      return { success: false, error: 'Não autorizado', code: 'FORBIDDEN_USER' };
+    }
+
+    const { resolveValidatedStudentCompanyId } = await import('./consumptionCompanyContext');
+    const resolvedCompanyId =
+      companyId !== undefined && companyId !== null
+        ? companyId
+        : await resolveValidatedStudentCompanyId(null);
+
+  if (resolvedCompanyId) {
+      const { userHasCompanyAccess, getUserCompanyLinks } = await import('./userCompanyLinksService');
+      const { ok, links } = await getUserCompanyLinks();
+      if (!ok || !userHasCompanyAccess(links, resolvedCompanyId)) {
+        return { success: false, error: 'Sem vínculo com a academia', code: 'NO_LICENSE' };
+      }
+    }
+
+    const { data, error } = await supabase.rpc('academy_consume_usage', {
+      p_tipo_uso: tipoUso,
+      p_quantidade: quantidade,
+      p_company_id: resolvedCompanyId,
+    });
+
+    if (error) {
+      logger.error('Erro RPC academy_consume_usage', 'academiaLimitsService', error);
+      return { success: false, error: 'Erro ao registrar consumo', code: 'OPERATIONAL_ERROR' };
+    }
+
+    const result = data as { ok?: boolean; code?: string; message?: string } | null;
+    if (!result?.ok) {
+      const code = result?.code ?? 'UNKNOWN';
+      if (code === 'LIMIT_EXCEEDED' || code === 'LIMIT_REACHED') {
+        return { success: false, error: result?.message || 'Limite excedido', code };
+      }
       return {
         success: false,
-        error: verificacao.mensagem || 'Limite excedido'
+        error: result?.message || 'Erro ao registrar consumo',
+        code,
       };
     }
 
-    // Atualizar contadores conforme tipo de uso
-    const updates: any = {};
-    
-    switch (tipoUso) {
-      case 'texto':
-        updates.uso_texto = (verificacao.usadoAtual + quantidade);
-        break;
-      case 'imagem':
-        updates.uso_imagem = (verificacao.usadoAtual + quantidade);
-        break;
-      case 'voz':
-        // Para voz, verificar se usa do limite mensal ou saldo extra
-        const alunoData = await obterUsoAluno(userId);
-        if (!alunoData) {
-          return { success: false, error: 'Dados do aluno não encontrados' };
-        }
-
-        const limiteVozMensal = await obterLimiteVozAcademia(userId);
-        const usadoMensal = alunoData.usoVozMinutos;
-        const saldoExtra = alunoData.saldoVozExtra || 0;
-
-        // Primeiro usa do limite mensal, depois do saldo extra
-        if (usadoMensal + quantidade <= limiteVozMensal) {
-          // Usa do limite mensal
-          updates.uso_voz_minutos = usadoMensal + quantidade;
-        } else {
-          // Esgota limite mensal e usa do saldo extra
-          const usadoDoMensal = limiteVozMensal - usadoMensal;
-          const usadoDoExtra = quantidade - usadoDoMensal;
-          updates.uso_voz_minutos = limiteVozMensal;
-          updates.saldo_voz_extra = Math.max(0, saldoExtra - usadoDoExtra);
-        }
-        break;
-    }
-
-    // Atualizar período de uso se necessário
-    const currentMonth = new Date().toISOString().slice(0, 7); // YYYY-MM
-    const { data: userData } = await supabase
-      .from('users')
-      .select('periodo_uso_mes')
-      .eq('id', userId)
-      .single();
-
-    if (!userData || userData.periodo_uso_mes !== currentMonth) {
-      updates.periodo_uso_mes = currentMonth;
-    }
-
-    // Se está em modo demo, incrementar contador
-    if (userData?.modo_demo && tipoUso !== 'voz') { // Demo não inclui voz
-      updates.interacoes_demo_usadas = (userData.interacoes_demo_usadas || 0) + 1;
-    }
-
-    const { error: updateError } = await supabase
-      .from('users')
-      .update(updates)
-      .eq('id', userId);
-
-    if (updateError) {
-      logger.error('Erro ao atualizar uso', 'academiaLimitsService', updateError);
-      return { success: false, error: 'Erro ao atualizar uso' };
-    }
-
-    return { success: true };
+    return { success: true, code: result.code };
   } catch (error) {
     logger.error('Erro fatal ao consumir uso', 'academiaLimitsService', error);
-    return { success: false, error: 'Erro ao consumir uso' };
+    return { success: false, error: 'Erro ao consumir uso', code: 'OPERATIONAL_ERROR' };
   }
 }
 
@@ -242,28 +222,25 @@ export async function obterUsoAluno(userId: string): Promise<UsoAluno | null> {
 }
 
 /**
- * Obtém limites da academia do aluno
+ * Obtém limites da empresa (academia) para o tenant informado.
+ * companyId deve vir do vínculo validado (ActiveCompanyContext / get_user_company_links).
  */
-export async function obterLimitesAcademia(userId: string): Promise<LimitesAcademia | null> {
+export async function obterLimitesAcademia(
+  userId: string,
+  companyId: string,
+): Promise<LimitesAcademia | null> {
+  void userId;
   try {
     const supabase = getSupabaseClient();
 
-    // Buscar academia do aluno
-    const { data: userData, error: userError } = await supabase
-      .from('users')
-      .select('academias_id')
-      .eq('id', userId)
-      .single();
-
-    if (userError || !userData || !userData.academias_id) {
-      return null; // Aluno não vinculado a academia
+    if (!companyId) {
+      return null;
     }
 
-    // Buscar limites da academia
     const { data: academiaData, error: academiaError } = await supabase
       .from('companies')
       .select('limite_texto, limite_imagem, limite_voz, alunos_max, status')
-      .eq('id', userData.academias_id)
+      .eq('id', companyId)
       .single();
 
     if (academiaError || !academiaData) {
@@ -291,38 +268,51 @@ export async function obterLimitesAcademia(userId: string): Promise<LimitesAcade
 /**
  * Obtém apenas limite de voz da academia (otimizado)
  */
-async function obterLimiteVozAcademia(userId: string): Promise<number> {
-  const limites = await obterLimitesAcademia(userId);
+async function obterLimiteVozAcademia(userId: string, companyId: string): Promise<number> {
+  const limites = await obterLimitesAcademia(userId, companyId);
   return limites?.limiteVoz || 450; // Default: 15 min/dia * 30 dias
 }
 
 /**
- * Verifica se o aluno pertence a uma academia ativa
+ * Verifica se o aluno tem licença ativa na company (não usa users.academias_id).
  */
-export async function alunoPertenceAcademiaAtiva(userId: string): Promise<boolean> {
+export async function alunoPertenceAcademiaAtiva(
+  userId: string,
+  companyId: string,
+): Promise<boolean> {
+  void userId;
   try {
     const supabase = getSupabaseClient();
-
     const { data, error } = await supabase
-      .from('users')
-      .select(`
-        academias_id,
-        companies!inner(status)
-      `)
-      .eq('id', userId)
-      .single();
+      .from('company_licenses')
+      .select('id, status, seat_role')
+      .eq('user_id', userId)
+      .eq('company_id', companyId)
+      .eq('status', 'active')
+      .maybeSingle();
 
     if (error || !data) {
       return false;
     }
-
-    // Verificar se academia está ativa
-    const empresa = (data as any).companies;
-    return empresa?.status === 'active';
+    const role = (data as { seat_role?: string }).seat_role;
+    return role === 'student' || role === undefined || role === null;
   } catch (error) {
     logger.error('Erro ao verificar academia ativa', 'academiaLimitsService', error);
     return false;
   }
+}
+
+export async function alunoPertenceAlgumaAcademiaAtiva(userId: string): Promise<boolean> {
+  const { getUserCompanyLinks, listActiveStudentCompanies } = await import(
+    './userCompanyLinksService'
+  );
+  const { ok, links } = await getUserCompanyLinks();
+  if (!ok || links.length === 0) return false;
+  const ids = listActiveStudentCompanies(links);
+  for (const cid of ids) {
+    if (await alunoPertenceAcademiaAtiva(userId, cid)) return true;
+  }
+  return false;
 }
 
 /**

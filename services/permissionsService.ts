@@ -3,8 +3,6 @@ import { saveAppSetting, getAppSetting } from './databaseService';
 
 export interface DataPermissions {
   allowWeightHistory: boolean;
-  allowMealPlans: boolean;
-  allowPhotoAnalysis: boolean;
   allowWorkoutData: boolean;
   allowChatHistory: boolean;
 }
@@ -30,11 +28,20 @@ export interface GymRolePermissions {
 
 const DEFAULT_PERMISSIONS: DataPermissions = {
   allowWeightHistory: true,
-  allowMealPlans: true,
-  allowPhotoAnalysis: true,
   allowWorkoutData: true,
   allowChatHistory: true,
 };
+
+/** Ignora chaves legadas de nutrição em perfis antigos */
+export function normalizeDataPermissions(
+  raw?: Partial<DataPermissions> & Record<string, boolean | undefined>,
+): DataPermissions {
+  return {
+    allowWeightHistory: raw?.allowWeightHistory ?? DEFAULT_PERMISSIONS.allowWeightHistory,
+    allowWorkoutData: raw?.allowWorkoutData ?? DEFAULT_PERMISSIONS.allowWorkoutData,
+    allowChatHistory: raw?.allowChatHistory ?? DEFAULT_PERMISSIONS.allowChatHistory,
+  };
+}
 
 // Permissões padrão para treinadores
 const DEFAULT_TRAINER_PERMISSIONS: RolePermissions = {
@@ -72,7 +79,7 @@ const GYM_ROLE_PERMISSIONS_STORAGE_KEY = 'gym_role_permissions';
  * Obtém as permissões do usuário ou retorna as padrões
  */
 export const getUserPermissions = (user: User): DataPermissions => {
-  return user.dataPermissions || DEFAULT_PERMISSIONS;
+  return normalizeDataPermissions(user.dataPermissions);
 };
 
 /**

@@ -6,15 +6,13 @@
  * - users: Dados do usuário
  * - wellnessPlans: Planos de bem-estar
  * - completedWorkouts: Treinos concluídos
- * - mealPlans: Planos alimentares gerados
- * - mealAnalyses: Análises de refeições
- * - recipes: Receitas salvas
+ * - mealPlans, mealAnalyses, recipes: stores legados (somente leitura de dados antigos; sem API ativa)
  * - chatMessages: Mensagens do chat
  * - weightHistory: Histórico de peso
  * - appSettings: Configurações do app
  */
 
-import type { User, WellnessPlan, MealPlan, MealAnalysisResponse, Recipe, ChatMessage, LoginCredentials } from '../types';
+import type { User, WellnessPlan, ChatMessage, LoginCredentials } from '../types';
 import { Goal } from '../types';
 import { logger } from '../utils/logger';
 
@@ -25,6 +23,16 @@ const DB_VERSION = 4; // Incrementado para adicionar stores de treinos (cache, f
 interface DBUser extends User {
     id?: number;
     updatedAt?: string;
+}
+
+/** Identificador estável no UserContext (o id numérico do IndexedDB não vai ao snapshot). */
+export function stableLocalProfileId(username: string): string {
+    return `local:${username}`;
+}
+
+function userFromDbRow(dbUser: DBUser): User {
+    const { id: _idbId, updatedAt, password: _password, ...rest } = dbUser;
+    return { ...rest, id: stableLocalProfileId(dbUser.username) } as User;
 }
 
 interface DBWellnessPlan {
@@ -39,28 +47,6 @@ interface DBCompletedWorkout {
     dayIndex: number;
     completedAt: string;
     planId?: number;
-}
-
-interface DBMealPlan {
-    id?: number;
-    plan: MealPlan;
-    userId: string;
-    createdAt: string;
-    updatedAt: string;
-}
-
-interface DBMealAnalysis {
-    id?: number;
-    analysis: MealAnalysisResponse;
-    imageData?: string;
-    createdAt: string;
-}
-
-interface DBRecipe {
-    id?: number;
-    recipe: Recipe;
-    createdAt: string;
-    favorited: boolean;
 }
 
 interface DBChatMessage {
@@ -502,9 +488,7 @@ export async function getUserByUsername(username: string): Promise<User | null> 
             const users = request.result;
             const dbUser = users.find((u: DBUser) => u.username === username);
             if (dbUser) {
-                // Remover campos internos do banco
-                const { id, updatedAt, password: _, ...user } = dbUser;
-                resolve(user as User);
+                resolve(userFromDbRow(dbUser));
             } else {
                 resolve(null);
             }
@@ -539,10 +523,7 @@ export async function getUser(): Promise<User | null> {
         request.onsuccess = () => {
             const users = request.result;
             if (users.length > 0) {
-                const dbUser = users[0];
-                // Remover campos internos do banco
-                const { id, updatedAt, password: _, ...user } = dbUser;
-                resolve(user as User);
+                resolve(userFromDbRow(users[0]));
             } else {
                 resolve(null);
             }
@@ -784,9 +765,7 @@ export async function loginUser(credentials: LoginCredentials): Promise<User | n
                 // Verificar senha
                 if (dbUser.password === hashedPassword) {
                     logger.info(`Login bem-sucedido para usuário: ${credentials.username}`, 'databaseService');
-                    // Remover campos internos e senha
-                    const { id, updatedAt, password: _, ...user } = dbUser;
-                    resolve(user as User);
+                    resolve(userFromDbRow(dbUser));
                 } else {
                     logger.warn(`Senha incorreta para usuário: ${credentials.username}`, 'databaseService');
                     resolve(null); // Senha incorreta
@@ -1293,196 +1272,7 @@ export async function clearCompletedWorkouts(): Promise<void> {
     });
 }
 
-// ==================== MEAL PLANS ====================
-
-/**
- * Salva plano alimentar
- */
-export async function saveMealPlan(plan: MealPlan, userId: string): Promise<number> {
-    const db = await getDB();
-    return new Promise((resolve, reject) => {
-        const transaction = db.transaction(['mealPlans'], 'readwrite');
-        const store = transaction.objectStore('mealPlans');
-        
-        const dbMealPlan: DBMealPlan = {
-            plan,
-            userId,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-        };
-
-        const request = store.add(dbMealPlan);
-        request.onsuccess = () => resolve(request.result as number);
-        request.onerror = () => reject(request.error);
-    });
-}
-
-/**
- * Carrega planos alimentares do usuário
- */
-export async function getMealPlans(userId: string, limit: number = 10): Promise<MealPlan[]> {
-    const db = await getDB();
-    return new Promise((resolve, reject) => {
-        const transaction = db.transaction(['mealPlans'], 'readonly');
-        const store = transaction.objectStore('mealPlans');
-        const index = store.index('userId');
-        const request = index.getAll(userId);
-
-        request.onsuccess = () => {
-            const mealPlans = request.result as DBMealPlan[];
-            const sorted = mealPlans.sort((a, b) => 
-                new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-            );
-            resolve(sorted.slice(0, limit).map(mp => mp.plan));
-        };
-
-        request.onerror = () => reject(request.error);
-    });
-}
-
-/**
- * Carrega planos alimentares do usuário com metadados completos
- */
-export async function getMealPlansWithMetadata(userId: string, limit: number = 20): Promise<DBMealPlan[]> {
-    const db = await getDB();
-    return new Promise((resolve, reject) => {
-        const transaction = db.transaction(['mealPlans'], 'readonly');
-        const store = transaction.objectStore('mealPlans');
-        const index = store.index('userId');
-        const request = index.getAll(userId);
-
-        request.onsuccess = () => {
-            const mealPlans = request.result as DBMealPlan[];
-            const sorted = mealPlans.sort((a, b) => 
-                new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-            );
-            resolve(sorted.slice(0, limit));
-        };
-
-        request.onerror = () => reject(request.error);
-    });
-}
-
-// ==================== MEAL ANALYSES ====================
-
-/**
- * Salva análise de refeição
- */
-export async function saveMealAnalysis(analysis: MealAnalysisResponse, imageData?: string): Promise<number> {
-    const db = await getDB();
-    return new Promise((resolve, reject) => {
-        const transaction = db.transaction(['mealAnalyses'], 'readwrite');
-        const store = transaction.objectStore('mealAnalyses');
-        
-        const dbAnalysis: DBMealAnalysis = {
-            analysis,
-            imageData,
-            createdAt: new Date().toISOString(),
-        };
-
-        const request = store.add(dbAnalysis);
-        request.onsuccess = () => resolve(request.result as number);
-        request.onerror = () => reject(request.error);
-    });
-}
-
-/**
- * Carrega análises de refeições
- */
-export async function getMealAnalyses(limit: number = 20): Promise<DBMealAnalysis[]> {
-    const db = await getDB();
-    return new Promise((resolve, reject) => {
-        const transaction = db.transaction(['mealAnalyses'], 'readonly');
-        const store = transaction.objectStore('mealAnalyses');
-        const index = store.index('createdAt');
-        const request = index.getAll();
-
-        request.onsuccess = () => {
-            const analyses = request.result as DBMealAnalysis[];
-            const sorted = analyses.sort((a, b) => 
-                new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-            );
-            resolve(sorted.slice(0, limit));
-        };
-
-        request.onerror = () => reject(request.error);
-    });
-}
-
-// ==================== RECIPES ====================
-
-/**
- * Salva receita
- */
-export async function saveRecipe(recipe: Recipe): Promise<number> {
-    const db = await getDB();
-    return new Promise((resolve, reject) => {
-        const transaction = db.transaction(['recipes'], 'readwrite');
-        const store = transaction.objectStore('recipes');
-        
-        const dbRecipe: DBRecipe = {
-            id: 0, // Será gerado automaticamente
-            recipe,
-            createdAt: new Date().toISOString(),
-            favorited: false,
-        };
-
-        const request = store.add(dbRecipe);
-        request.onsuccess = () => resolve(request.result as number);
-        request.onerror = () => reject(request.error);
-    });
-}
-
-/**
- * Carrega receitas salvas
- */
-export async function getRecipes(favoritedOnly: boolean = false): Promise<Recipe[]> {
-    const db = await getDB();
-    return new Promise((resolve, reject) => {
-        const transaction = db.transaction(['recipes'], 'readonly');
-        const store = transaction.objectStore('recipes');
-        const request = favoritedOnly 
-            ? store.index('favorited').getAll(IDBKeyRange.only(true))
-            : store.getAll();
-
-        request.onsuccess = () => {
-            const recipes = request.result as DBRecipe[];
-            const sorted = recipes.sort((a, b) => 
-                new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-            );
-            resolve(sorted.map(r => r.recipe));
-        };
-
-        request.onerror = () => reject(request.error);
-    });
-}
-
-/**
- * Marca receita como favorita
- */
-export async function toggleRecipeFavorite(recipeName: string, favorited: boolean): Promise<void> {
-    const db = await getDB();
-    return new Promise((resolve, reject) => {
-        const transaction = db.transaction(['recipes'], 'readwrite');
-        const store = transaction.objectStore('recipes');
-        const request = store.getAll();
-
-        request.onsuccess = () => {
-            const recipes = request.result as DBRecipe[];
-            const recipe = recipes.find(r => r.recipe.nome_receita === recipeName);
-            if (recipe) {
-                recipe.favorited = favorited;
-                const updateRequest = store.put(recipe);
-                updateRequest.onsuccess = () => resolve();
-                updateRequest.onerror = () => reject(updateRequest.error);
-            } else {
-                resolve();
-            }
-        };
-
-        request.onerror = () => reject(request.error);
-    });
-}
+// Stores mealPlans / mealAnalyses / recipes: legado FASE 033 — dados preservados, sem APIs públicas.
 
 // ==================== CHAT MESSAGES ====================
 

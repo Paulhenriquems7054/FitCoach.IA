@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Card } from '../ui/Card';
-import { SimpleGifDisplay } from '../ui/SimpleGifDisplay';
+import { ExerciseMediaDisplay } from '../ui/ExerciseMediaDisplay';
 import type { ExerciseInfo } from '../../types/exercise';
 
 interface ExerciseCardProps {
@@ -56,10 +56,11 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({ exercise, onClick })
         {/* GIF ou Placeholder */}
         <div className="relative w-full aspect-square bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-900 overflow-hidden rounded-t-lg">
           {shouldLoadGif && exercise.gifPath ? (
-            <SimpleGifDisplay
-              src={exercise.gifPath}
+            <ExerciseMediaDisplay
+              exerciseName={exercise.name}
+              gifPath={exercise.gifPath}
               alt={`Demonstração de ${exercise.name}`}
-              className=""
+              className="w-full h-full"
             />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center">

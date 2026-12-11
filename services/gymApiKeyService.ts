@@ -58,6 +58,25 @@ export async function updateGymApiKey(
   const supabase = getSupabaseClient();
   
   try {
+    const { data: authData } = await supabase.auth.getUser();
+    if (!authData?.user) {
+      return { success: false, error: 'Não autenticado' };
+    }
+
+    const { getPlatformAuthorizationContext, isCompanyAdminFromContext } =
+      await import('./platformAuthorizationService');
+    const ctx = await getPlatformAuthorizationContext();
+    const mayManage =
+      ctx.isPlatformSuperAdmin || isCompanyAdminFromContext(ctx, gymId);
+
+    if (!mayManage) {
+      logger.warn(
+        `updateGymApiKey negado para academia ${gymId}`,
+        'gymApiKeyService',
+      );
+      return { success: false, error: 'Sem permissão para gerenciar chaves desta academia' };
+    }
+
     // Se apiKey for string vazia, tratar como null
     const finalApiKey = apiKey && apiKey.trim() ? apiKey.trim() : null;
     
@@ -84,40 +103,12 @@ export async function updateGymApiKey(
 }
 
 /**
- * Busca a chave de API de uma academia específica
- * Retorna null se não tiver chave própria ou se estiver desabilitada
+ * @deprecated Fase 047.1 BYOK — chaves são individuais por usuário, não por academia.
+ * Não retorna segredos no cliente.
  */
-export async function getGymApiKey(gymId: string | null | undefined): Promise<string | null> {
-  if (!gymId) {
-    return null;
-  }
-  
-  const supabase = getSupabaseClient();
-  
-  try {
-    const { data, error } = await supabase
-      .from('gyms')
-      .select('gemini_api_key, gemini_api_enabled')
-      .eq('id', gymId)
-      .single();
-    
-    if (error || !data) {
-      logger.debug(`Academia ${gymId} não encontrada ou sem configuração de API`, 'gymApiKeyService');
-      return null;
-    }
-    
-    // Se a API está desabilitada, retornar null
-    if (data.gemini_api_enabled === false) {
-      logger.debug(`API desabilitada para academia ${gymId}`, 'gymApiKeyService');
-      return null;
-    }
-    
-    // Retornar a chave se existir
-    return data.gemini_api_key || null;
-  } catch (error) {
-    logger.error('Erro ao buscar chave de API da academia', 'gymApiKeyService', error);
-    return null;
-  }
+export async function getGymApiKey(_gymId: string | null | undefined): Promise<string | null> {
+  logger.debug('getGymApiKey descontinuado (BYOK)', 'gymApiKeyService');
+  return null;
 }
 
 /**

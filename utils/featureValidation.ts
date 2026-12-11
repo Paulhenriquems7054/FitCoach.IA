@@ -21,7 +21,6 @@ export function validateFeatureAccess(
   }
 
   switch (feature) {
-    case 'photoAnalysis':
     case 'workoutAnalysis':
     case 'customWorkouts':
     case 'textChat':

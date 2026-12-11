@@ -6,7 +6,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import type { User } from '../types';
 import { logger } from '../utils/logger';
-import { validateAndActivateCode } from './activationCodeService';
 
 // Tipos para Supabase
 export interface Database {
@@ -308,8 +307,6 @@ function userToSupabase(user: User, userId?: string): Database['public']['Tables
     matricula: user.matricula || null,
     data_permissions: user.dataPermissions || {
       allowWeightHistory: true,
-      allowMealPlans: true,
-      allowPhotoAnalysis: true,
       allowWorkoutData: true,
       allowChatHistory: true,
     },
@@ -390,7 +387,8 @@ function supabaseToUser(row: Database['public']['Tables']['users']['Row']): User
 }
 
 /**
- * Salva ou atualiza um usuário no Supabase
+ * Atualiza apenas campos de perfil permitidos (RPC update_own_profile).
+ * Não envia billing, roles, gym_role ou contadores — Fase 021-A.
  */
 export async function saveUserToSupabase(user: User): Promise<User> {
   const supabase = getSupabaseClient();
@@ -400,20 +398,31 @@ export async function saveUserToSupabase(user: User): Promise<User> {
     throw new Error('Usuário não autenticado');
   }
 
-  const userData = userToSupabase(user, userId);
+  const { updateOwnProfileAllowlisted } = await import('./platformAuthorizationService');
+  const profileFields: Record<string, unknown> = {
+    nome: user.nome,
+    username: user.username ?? null,
+    photo_url: user.photoUrl ?? null,
+    idade: user.idade,
+    genero: user.genero,
+    peso: user.peso,
+    altura: user.altura,
+    objetivo: user.objetivo,
+    data_permissions: user.dataPermissions,
+    security_settings: user.securitySettings,
+  };
 
-  const { data, error } = await supabase
-    .from('users')
-    .upsert(userData, { onConflict: 'id' })
-    .select()
-    .single();
-
-  if (error) {
-    logger.error('Erro ao salvar usuário no Supabase', 'supabaseService', error);
-    throw new Error(`Erro ao salvar usuário: ${error.message}`);
+  const result = await updateOwnProfileAllowlisted(profileFields);
+  if (!result.ok) {
+    throw new Error(result.error || 'Erro ao atualizar perfil');
   }
 
-  return supabaseToUser(data);
+  const refreshed = await getUserFromSupabase(userId);
+  if (refreshed) {
+    return refreshed;
+  }
+
+  return user;
 }
 
 /**
@@ -583,72 +592,14 @@ export async function getSubscriptionPlans(): Promise<Database['public']['Tables
  * Cria uma nova assinatura para o usuário
  */
 export async function createSubscription(
-  planId: string,
-  billingCycle: 'monthly' | 'yearly' = 'monthly',
-  userId?: string
+  _planId: string,
+  _billingCycle: 'monthly' | 'yearly' = 'monthly',
+  _userId?: string
 ): Promise<Database['public']['Tables']['user_subscriptions']['Row']> {
-  const supabase = getSupabaseClient();
-  const targetUserId = userId || (await supabase.auth.getUser()).data.user?.id;
-
-  if (!targetUserId) {
-    throw new Error('Usuário não autenticado');
-  }
-
-  // Obter informações do plano
-  const { data: plan, error: planError } = await supabase
-    .from('subscription_plans')
-    .select('*')
-    .eq('id', planId)
-    .single();
-
-  if (planError || !plan) {
-    throw new Error('Plano de assinatura não encontrado');
-  }
-
-  // Calcular datas do período
-  const now = new Date();
-  const periodStart = now.toISOString();
-  const periodEnd = new Date(now);
-  
-  if (billingCycle === 'monthly') {
-    periodEnd.setMonth(periodEnd.getMonth() + 1);
-  } else {
-    periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-  }
-
-  // Criar assinatura
-  const { data, error } = await supabase
-    .from('user_subscriptions')
-    .insert({
-      user_id: targetUserId,
-      plan_id: planId,
-      status: 'active',
-      billing_cycle: billingCycle,
-      current_period_start: periodStart,
-      current_period_end: periodEnd.toISOString(),
-      cancel_at_period_end: false,
-      payment_provider: 'stripe',
-    })
-    .select()
-    .single();
-
-  if (error) {
-    logger.error('Erro ao criar assinatura', 'supabaseService', error);
-    throw new Error(`Erro ao criar assinatura: ${error.message}`);
-  }
-
-  // Criar chave de API automaticamente se for admin de academia
-  if (data) {
-    try {
-      const { autoSetupGymApiKey } = await import('./gymApiKeyService');
-      await autoSetupGymApiKey(targetUserId, 'active');
-    } catch (apiKeyError) {
-      // Não bloquear criação de assinatura se falhar ao criar chave
-      logger.warn('Erro ao criar chave de API automaticamente (não crítico)', 'supabaseService', apiKeyError);
-    }
-  }
-
-  return data;
+  throw new Error(
+    'createSubscription foi descontinuado no cliente. Use stripeCheckoutService.createStripeCheckoutSession ' +
+      'ou paymentService.initiateSubscriptionCheckout (Cakto) e aguarde confirmação via webhook.'
+  );
 }
 
 /**
@@ -660,51 +611,21 @@ export async function cancelSubscription(subscriptionId: string, immediate: bool
   const supabase = getSupabaseClient();
 
   if (immediate) {
-    // Cancelar imediatamente
-    const { error } = await supabase
-      .from('user_subscriptions')
-      .update({
-        status: 'canceled',
-        cancel_at_period_end: false,
-        canceled_at: new Date().toISOString(),
-      })
-      .eq('id', subscriptionId);
-
+    const { error } = await supabase.rpc('request_subscription_cancel', { p_immediate: true });
     if (error) {
-      logger.error('Erro ao cancelar assinatura imediatamente', 'supabaseService', error);
-      throw new Error(`Erro ao cancelar assinatura: ${error.message}`);
+      logger.error('Erro ao cancelar assinatura (RPC)', 'supabaseService', error);
+      throw new Error(error.message || 'Erro ao cancelar assinatura');
     }
+    return;
+  }
 
-    // Atualizar usuário para plano free
-    const { data: subscription } = await supabase
-      .from('user_subscriptions')
-      .select('user_id')
-      .eq('id', subscriptionId)
-      .single();
+  const { error } = await supabase.rpc('set_cancel_at_period_end', {
+    p_subscription_id: subscriptionId,
+  });
 
-    if (subscription) {
-      await supabase
-        .from('users')
-        .update({
-          plan_type: 'free',
-          subscription_status: 'expired',
-        })
-        .eq('id', subscription.user_id);
-    }
-  } else {
-    // Cancelar no fim do período
-    const { error } = await supabase
-      .from('user_subscriptions')
-      .update({
-        cancel_at_period_end: true,
-        canceled_at: new Date().toISOString(),
-      })
-      .eq('id', subscriptionId);
-
-    if (error) {
-      logger.error('Erro ao cancelar assinatura', 'supabaseService', error);
-      throw new Error(`Erro ao cancelar assinatura: ${error.message}`);
-    }
+  if (error) {
+    logger.error('Erro ao agendar cancelamento (RPC)', 'supabaseService', error);
+    throw new Error(error.message || 'Erro ao cancelar assinatura');
   }
 }
 
@@ -775,451 +696,6 @@ export async function checkUsageLimit(limitType: string, currentUsage: number, u
   return currentUsage < limit;
 }
 
-// ============================================================================
-// SERVIÇOS DE CUPOM
-// ============================================================================
-
-/**
- * Tipos de erro de validação de cupom
- */
-export type CouponValidationError = 
-  | 'CUPOM_INEXISTENTE'
-  | 'CUPOM_INATIVO'
-  | 'CUPOM_ESGOTADO'
-  | 'CUPOM_EXPIRADO'
-  | 'CUPOM_NAO_VALIDO'
-  | 'LIMITE_CONTAS_ATINGIDO'
-  | 'PAGAMENTO_INATIVO';
-
-/**
- * Resultado da validação de cupom
- */
-export interface CouponValidationResult {
-  success: boolean;
-  error?: CouponValidationError;
-  message?: string;
-  couponId?: string;
-  planLinked?: string;
-  caktoCustomerId?: string | null;
-  linkedAccountsCount?: number;
-  maxLinkedAccounts?: number | null;
-  currentUses?: number;
-  maxUses?: number;
-}
-
-/**
- * Serviço de cupons
- */
-export const couponService = {
-  /**
-   * Valida um cupom e verifica se há acesso baseado em pagamento Cakto
-   */
-  async validateCoupon(couponCode: string): Promise<CouponValidationResult> {
-    const supabase = getSupabaseClient();
-
-    try {
-      // Chamar função SQL de validação
-      const { data, error } = await supabase.rpc('check_coupon_payment_access', {
-        coupon_code: couponCode.toUpperCase().trim(),
-      });
-
-      if (error) {
-        logger.error('Erro ao validar cupom', 'couponService', error);
-        return {
-          success: false,
-          error: 'CUPOM_INEXISTENTE',
-          message: 'Erro ao validar cupom',
-        };
-      }
-
-      if (!data || !data.success) {
-        return {
-          success: false,
-          error: data?.error || 'CUPOM_INEXISTENTE',
-          message: data?.message || 'Cupom inválido',
-        };
-      }
-
-      return {
-        success: true,
-        couponId: data.coupon_id,
-        planLinked: data.plan_linked,
-        caktoCustomerId: data.cakto_customer_id,
-        linkedAccountsCount: data.linked_accounts_count,
-        maxLinkedAccounts: data.max_linked_accounts,
-        currentUses: data.current_uses,
-        maxUses: data.max_uses,
-      };
-    } catch (error) {
-      logger.error('Erro ao validar cupom', 'couponService', error);
-      return {
-        success: false,
-        error: 'CUPOM_INEXISTENTE',
-        message: 'Erro ao validar cupom',
-      };
-    }
-  },
-};
-
-/**
- * Serviço de fluxo de autenticação
- */
-export const authFlowService = {
-  /**
-   * Registra um novo usuário com código de convite
-   */
-  async registerWithInvite(
-    username: string,
-    password: string,
-    userData: Partial<User>,
-    couponCode: string
-  ): Promise<{ user: User; couponId: string }> {
-    const supabase = getSupabaseClient();
-
-    // 1. Tentar validar como CUPOM (fluxo B2C). Se não for cupom válido, trataremos como código de ativação (B2B / activation_code).
-    const couponValidation = await couponService.validateCoupon(couponCode);
-    const isCoupon = couponValidation.isValid;
-
-    // 2. Criar usuário no Supabase Auth
-    const { data: authData, error: authError } = await supabase.auth.signUp({
-      email: userData.email || `${username}@fitcoach.ia`,
-      password: password,
-      options: {
-        data: {
-          username: username,
-          nome: userData.nome || username,
-        },
-      },
-    });
-
-    if (authError || !authData.user) {
-      logger.error('Erro ao criar usuário no Supabase Auth', 'authFlowService', authError);
-      
-      // Mensagem de erro mais clara para casos específicos
-      if (authError?.message?.includes('Email signups are disabled')) {
-        throw new Error('Cadastros por email estão desabilitados no Supabase. Habilite em Authentication → Settings → Enable sign ups.');
-      }
-      
-      // Rate limit - muitas tentativas de signup
-      if (authError?.status === 429 || authError?.message?.includes('Too Many Requests') || authError?.message?.includes('after')) {
-        const waitTime = authError?.message?.match(/(\d+)\s+seconds?/i)?.[1] || 'alguns';
-        throw new Error(`Muitas tentativas de cadastro. Por segurança, aguarde ${waitTime} segundos antes de tentar novamente.`);
-      }
-      
-      throw new Error(authError?.message || 'Erro ao criar conta');
-    }
-
-    const userId = authData.user.id;
-    const userEmail = userData.email || `${username}@fitcoach.ia`;
-
-    // IMPORTANTE: Verificar se a sessão está estabelecida após signup
-    // Se não houver sessão (ex: confirmação de email habilitada), tentar fazer login
-    let sessionEstablished = false;
-    let currentSession = authData.session;
-
-    if (!currentSession) {
-      // Se não houver sessão, pode ser que confirmação de email esteja habilitada
-      // Não tentar fazer login automaticamente, pois pode falhar se email não foi confirmado
-      logger.warn('Sessão não retornada no signup. Pode ser necessário confirmar email.', 'authFlowService');
-      logger.warn('Vamos tentar criar o perfil usando função SQL que bypassa RLS', 'authFlowService');
-    } else {
-      sessionEstablished = true;
-    }
-
-    // 3. Determinar tipo de conta e inicializar trial
-    // Se o cupom for de academia (B2B), accountType = 'academy', senão 'individual'
-    const planLinked = couponValidation.coupon?.planLinked || '';
-    const accountType = (planLinked.includes('academy') || planLinked.includes('personal')) 
-                         ? 'academy' : 'individual';
-    
-    const now = new Date();
-    const trialDays = accountType === 'individual' ? 7 : 14;
-    const trialEndDate = new Date(now);
-    trialEndDate.setDate(trialEndDate.getDate() + trialDays);
-    
-    // Se cupom válido e plano pago, usar 'active', senão iniciar com 'trial'
-    const subscriptionStatus = (isCoupon && planLinked && planLinked !== 'free') 
-                                ? 'active' : 'trial';
-    
-    // 4. Criar registro na tabela users
-    // Usar o cliente autenticado (com a sessão do signup/login)
-    const userSupabase = userToSupabase(
-      {
-        ...userData,
-        username,
-        // Se for cupom válido (B2C), já definimos o planType. Caso contrário, deixamos como 'free'
-        planType: (isCoupon ? (planLinked as any) : 'free') || 'free',
-        subscriptionStatus: subscriptionStatus as any,
-        accountType: accountType,
-        trialStartDate: subscriptionStatus === 'trial' ? now.toISOString() : undefined,
-        trialEndDate: subscriptionStatus === 'trial' ? trialEndDate.toISOString() : undefined,
-        expiryDate: undefined, // Será definido pelo plano
-      },
-      userId
-    );
-
-    // Remover email do insert se não existir na tabela (evitar erro de schema cache)
-    const userSupabaseInsert = { ...userSupabase };
-    delete (userSupabaseInsert as any).email; // Remover email para evitar erro se coluna não existir
-    
-    // Garantir que o id está definido corretamente
-    if (!userSupabaseInsert.id) {
-      userSupabaseInsert.id = userId;
-    }
-    
-    // Verificar se o usuário está autenticado antes de inserir
-    // Se não estiver autenticado, ainda podemos tentar inserir se a política RLS permitir
-    const { data: { user: currentUser } } = await supabase.auth.getUser();
-    if (!currentUser || currentUser.id !== userId) {
-      logger.warn('Usuário não autenticado ao tentar criar perfil, mas continuando...', 'authFlowService');
-      logger.warn('Isso pode funcionar se a política RLS permitir inserção baseada apenas no ID', 'authFlowService');
-    }
-    
-    // ✅ NOVO FLUXO: O trigger automático cria o perfil, apenas precisamos aguardar e buscar
-    // O trigger handle_new_user() cria o perfil automaticamente após signup
-    logger.info('Aguardando trigger criar perfil automaticamente...', 'authFlowService');
-    
-    // Aguardar um pouco para o trigger processar
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    
-    // Buscar o perfil criado pelo trigger (com retry para lidar com timing)
-    let userRecord = null;
-    let userError = null;
-    const maxRetries = 5;
-    const retryDelay = 500;
-    
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
-      try {
-        logger.info(`Buscando perfil do usuário (tentativa ${attempt + 1}/${maxRetries})...`, 'authFlowService');
-        
-        const { data: profileData, error: profileError } = await supabase
-          .from('users')
-          .select('*')
-          .eq('id', userId)
-          .maybeSingle(); // maybeSingle retorna null se não encontrar (não lança erro)
-        
-        if (profileError) {
-          // Se for erro 406 (Not Acceptable) ou 403 (Forbidden), pode ser que o perfil ainda não existe
-          // ou RLS está bloqueando. Aguardar e tentar novamente.
-          if (profileError.code === 'PGRST116' || (profileError as any).status === 406 || (profileError as any).status === 403) {
-            if (attempt < maxRetries - 1) {
-              logger.info(`Perfil ainda não encontrado (tentativa ${attempt + 1}), aguardando ${retryDelay}ms...`, 'authFlowService');
-              await new Promise(resolve => setTimeout(resolve, retryDelay));
-              continue;
-            }
-          } else {
-            // Outro tipo de erro, logar e continuar tentando
-            logger.warn(`Erro ao buscar perfil (tentativa ${attempt + 1}):`, 'authFlowService', profileError);
-            if (attempt < maxRetries - 1) {
-              await new Promise(resolve => setTimeout(resolve, retryDelay));
-              continue;
-            }
-          }
-        } else if (profileData) {
-          // Perfil encontrado!
-          userRecord = profileData;
-          logger.info('✅ Perfil encontrado!', 'authFlowService', { userId: profileData.id, username: profileData.username });
-          break;
-        } else {
-          // Perfil não encontrado ainda, aguardar e tentar novamente
-          if (attempt < maxRetries - 1) {
-            logger.info(`Perfil ainda não criado (tentativa ${attempt + 1}), aguardando ${retryDelay}ms...`, 'authFlowService');
-            await new Promise(resolve => setTimeout(resolve, retryDelay));
-            continue;
-          }
-        }
-      } catch (err) {
-        logger.warn(`Exceção ao buscar perfil (tentativa ${attempt + 1}):`, 'authFlowService', err);
-        if (attempt < maxRetries - 1) {
-          await new Promise(resolve => setTimeout(resolve, retryDelay));
-          continue;
-        }
-      }
-    }
-    
-    // Se o perfil não foi encontrado após todas as tentativas
-    if (!userRecord) {
-      logger.warn('Perfil não foi encontrado após todas as tentativas. O trigger pode não ter executado ainda.', 'authFlowService');
-      userError = new Error('Perfil não foi criado automaticamente. Tente fazer login novamente.');
-    }
-    
-    if (userError || !userRecord) {
-      logger.error('Erro ao criar registro de usuário', 'authFlowService', userError);
-      
-      // Log detalhado para debug
-      if (userError) {
-        logger.error(`Código do erro: ${userError.code}`, 'authFlowService');
-        logger.error(`Mensagem: ${userError.message}`, 'authFlowService');
-        logger.error(`Detalhes: ${JSON.stringify(userError)}`, 'authFlowService');
-      }
-      
-      throw new Error(userError?.message || 'Erro ao criar perfil. Verifique se a política RLS está configurada corretamente.');
-    }
-
-    // 4. Se for um CUPOM válido (B2C), criar vínculo com cupom (trigger incrementará contadores automaticamente)
-    if (isCoupon && couponValidation.couponId) {
-      // Verificar se o vínculo já existe antes de criar
-      const { data: existingLink, error: checkError } = await supabase
-        .from('user_coupon_links')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('coupon_id', couponValidation.couponId)
-        .maybeSingle();
-
-      if (!existingLink && !checkError) {
-        // Vínculo não existe, criar
-        const { error: linkError } = await supabase
-          .from('user_coupon_links')
-          .insert({
-            user_id: userId,
-            coupon_id: couponValidation.couponId,
-          });
-
-        if (linkError) {
-          // Se for erro de duplicata (pode ter sido criado entre a verificação e a inserção), ignorar
-          if (linkError.code === '23505') {
-            logger.info('Vínculo com cupom já existe (criado entre verificação e inserção)', 'authFlowService');
-          } else {
-            logger.error('Erro ao vincular cupom', 'authFlowService', linkError);
-            logger.warn('Usuário criado mas vínculo com cupom falhou', 'authFlowService');
-          }
-        } else {
-          logger.info('Vínculo com cupom criado com sucesso', 'authFlowService');
-        }
-      } else if (existingLink) {
-        logger.info('Vínculo com cupom já existe, pulando criação', 'authFlowService');
-      } else if (checkError) {
-        logger.warn('Erro ao verificar vínculo existente, tentando criar mesmo assim', 'authFlowService', checkError);
-        // Tentar criar mesmo assim (pode ser erro de RLS)
-        const { error: linkError } = await supabase
-          .from('user_coupon_links')
-          .insert({
-            user_id: userId,
-            coupon_id: couponValidation.couponId,
-          });
-
-        if (linkError && linkError.code !== '23505') {
-          logger.error('Erro ao vincular cupom após verificação falhar', 'authFlowService', linkError);
-        }
-      }
-    }
-
-    // 5. Verificar se conseguimos buscar o usuário criado
-    // Aguardar um pouco para garantir que o registro está disponível
-    await new Promise(resolve => setTimeout(resolve, 500));
-    
-    // Tentar buscar o usuário criado para garantir que está acessível
-    let finalUser: User;
-    
-    try {
-      // Primeiro, tentar converter o userRecord que temos
-      if (userRecord) {
-        finalUser = supabaseToUser(userRecord);
-        logger.info('Usuário convertido do registro criado', 'authFlowService');
-      } else {
-        throw new Error('userRecord não está disponível');
-      }
-      
-      // Tentar buscar do banco para garantir que está acessível
-      const { data: fetchedUser, error: fetchError } = await supabase
-        .from('users')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
-      
-      if (fetchedUser && !fetchError) {
-        finalUser = supabaseToUser(fetchedUser);
-        logger.info('Usuário encontrado e atualizado após criação', 'authFlowService');
-      } else if (fetchError) {
-        logger.warn('Não foi possível buscar usuário após criação (pode ser RLS)', 'authFlowService', fetchError);
-        // Continuar com o userRecord que temos - já convertido acima
-        logger.info('Usando usuário do registro criado (não foi possível buscar do banco)', 'authFlowService');
-      } else {
-        logger.warn('Usuário não encontrado no banco após criação, usando registro criado', 'authFlowService');
-      }
-    } catch (fetchException: any) {
-      logger.error('Exceção ao processar usuário após criação', 'authFlowService', fetchException);
-      
-      // Se não conseguimos converter o userRecord, criar um usuário básico
-      if (!userRecord) {
-        logger.error('userRecord não disponível, criando usuário básico', 'authFlowService');
-        finalUser = {
-          id: userId,
-          nome: userData.nome || username,
-          username: username,
-          idade: userData.idade || 0,
-          genero: userData.genero || 'Masculino',
-          peso: userData.peso || 0,
-          altura: userData.altura || 0,
-          objetivo: (userData.objetivo || 'perder peso') as any,
-          points: userData.points || 0,
-          disciplineScore: userData.disciplineScore || 0,
-          completedChallengeIds: userData.completedChallengeIds || [],
-          isAnonymized: userData.isAnonymized || false,
-          weightHistory: userData.weightHistory || [],
-          role: userData.role || 'user',
-          subscription: 'free',
-          planType: (isCoupon ? (couponValidation.planLinked as any) : 'free') || 'free',
-          subscriptionStatus: 'active',
-        };
-      } else {
-        // Tentar converter mesmo com erro
-        try {
-          finalUser = supabaseToUser(userRecord);
-        } catch (convertError) {
-          logger.error('Erro ao converter userRecord, criando usuário básico', 'authFlowService', convertError);
-          finalUser = {
-            id: userId,
-            nome: userData.nome || username,
-            username: username,
-            idade: userData.idade || 0,
-            genero: userData.genero || 'Masculino',
-            peso: userData.peso || 0,
-            altura: userData.altura || 0,
-            objetivo: (userData.objetivo || 'perder peso') as any,
-            points: userData.points || 0,
-            disciplineScore: userData.disciplineScore || 0,
-            completedChallengeIds: userData.completedChallengeIds || [],
-            isAnonymized: userData.isAnonymized || false,
-            weightHistory: userData.weightHistory || [],
-            role: userData.role || 'user',
-            subscription: 'free',
-          planType: (isCoupon ? (couponValidation.planLinked as any) : 'free') || 'free',
-            subscriptionStatus: 'active',
-          };
-        }
-      }
-    }
-    
-    // Garantir que o usuário tem todos os campos obrigatórios
-    if (!finalUser.id) {
-      finalUser.id = userId;
-    }
-    if (!finalUser.username) {
-      finalUser.username = username;
-    }
-    if (!finalUser.nome) {
-      finalUser.nome = userData.nome || username;
-    }
-
-    // 6. Se NÃO for cupom (fluxo B2B / activation_code), ativar assinatura via código (empresa B2B ou código legado)
-    if (!isCoupon) {
-      const activationResult = await validateAndActivateCode(finalUser.id, couponCode);
-      if (!activationResult.success) {
-        logger.warn('Erro ao ativar usuário com código de acesso', 'authFlowService', { error: activationResult.error });
-        throw new Error(activationResult.error || 'Erro ao ativar código de acesso. Verifique se o código é válido e se a academia possui vagas disponíveis.');
-      }
-    }
-
-    // 7. Retornar usuário
-    logger.info(`Usuário retornado após registro: ${finalUser.username} (${finalUser.id})`, 'authFlowService');
-    return {
-      user: finalUser,
-      couponId: isCoupon ? (couponValidation.couponId || '') : '',
-    };
-  },
-};
-
 /**
  * Serviço de autenticação
  */
@@ -1246,50 +722,28 @@ export const authService = {
       throw new Error(authError?.message || 'Erro ao criar conta');
     }
 
-    // Inicializar trial (7 dias para usuário individual)
-    const { initializeTrial } = await import('./trialAccessService');
-    const now = new Date();
-    const trialEndDate = new Date(now);
-    trialEndDate.setDate(trialEndDate.getDate() + 7); // 7 dias de trial
-    
-    // Criar perfil do usuário no Supabase com trial inicializado
-    const userProfile: Database['public']['Tables']['users']['Insert'] = {
-      id: authData.user.id,
-      nome: 'Usuário Padrão',
-      username: email.split('@')[0], // Usar parte antes do @ como username
-      email: email.trim(),
-      idade: 0,
-      genero: 'Masculino',
-      peso: 0,
-      altura: 0,
-      objetivo: 'perder peso',
-      points: 0,
-      discipline_score: 0,
-      completed_challenge_ids: [],
-      is_anonymized: false,
-      role: 'user',
-      plan_type: 'free',
-      subscription_status: 'active',
-      expiry_date: trialEndDate.toISOString(),
-      voice_daily_limit_seconds: 900, // 15 minutos
-      text_msg_count_today: 0,
-    };
+    // Perfil cloud: handle_new_user() + Onda 2 trigger/policy (sem INSERT cliente duplicado)
+    const userId = authData.user.id;
+    const maxRetries = 5;
+    const retryDelayMs = 500;
 
-    // Inserir perfil do usuário
-    const { error: insertError } = await supabase
-      .from('users')
-      .insert(userProfile);
-
-    if (insertError) {
-      logger.error('Erro ao criar perfil do usuário', 'authService', insertError);
-      // Tentar buscar o perfil mesmo assim (pode ter sido criado por trigger)
-      await new Promise(resolve => setTimeout(resolve, 1000));
+    let createdProfile: User | null = null;
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      if (attempt > 0) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      }
+      createdProfile = await getUserFromSupabase(userId);
+      if (createdProfile) {
+        break;
+      }
     }
 
-    // Buscar perfil criado
-    const createdProfile = await getUserFromSupabase(authData.user.id);
-    
     if (!createdProfile) {
+      logger.error(
+        'Perfil não encontrado após signUp (aguardar handle_new_user)',
+        'authService',
+        { userId },
+      );
       throw new Error('Erro ao criar perfil do usuário');
     }
 

@@ -4,6 +4,8 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ThemeProvider } from './context/ThemeContext';
 import { UserProvider } from './context/UserContext';
+import { ActiveCompanyProvider } from './context/ActiveCompanyContext';
+import { AuthorizationProvider } from './context/AuthorizationContext';
 import { I18nProvider } from './context/I18nContext';
 import { DeviceProvider } from './context/DeviceContext';
 import { DatabaseInitializer } from './components/DatabaseInitializer';
@@ -86,9 +88,13 @@ root.render(
         <DeviceProvider>
           <ThemeProvider>
             <UserProvider>
-              <I18nProvider>
-                <App />
-              </I18nProvider>
+              <AuthorizationProvider>
+                <ActiveCompanyProvider>
+                  <I18nProvider>
+                    <App />
+                  </I18nProvider>
+                </ActiveCompanyProvider>
+              </AuthorizationProvider>
             </UserProvider>
           </ThemeProvider>
         </DeviceProvider>

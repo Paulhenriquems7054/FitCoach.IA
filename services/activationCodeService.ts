@@ -1,99 +1,69 @@
 /**
- * Serviço de Ativação de Códigos de Academia
- * Valida e ativa códigos de ativação fornecidos por academias
+ * Legado RPC 013 — adesão de aluno descontinuada (024.7). Use joinCodeService.
  */
 
 import { getSupabaseClient } from './supabaseService';
 import { logger } from '../utils/logger';
+import { isSharedJoinCode } from '../utils/joinCodeUtils';
 
 export interface ActivationResult {
   success: boolean;
   error?: string;
-  subscription?: any;
+  subscription?: { id?: string; academySubscriptionId?: string };
+}
+
+export const DEPRECATED_ACADEMY_013_MESSAGE =
+  'Adesão à academia usa o código compartilhado. Acesse Vincular à academia (#/academy-join).';
+
+const ERROR_MAP: Record<string, string> = {
+  deprecated_use_join_code: DEPRECATED_ACADEMY_013_MESSAGE,
+  not_found: 'Código inválido ou expirado',
+  inactive: 'Código inválido ou expirado',
+  exhausted: 'Código esgotado. Todas as licenças foram usadas.',
+  invalid_code: 'Código inválido',
+  not_authenticated: 'Faça login para validar o código',
+  already_linked: 'Você já está vinculado a uma academia.',
+  already_activated: 'Você já ativou este código',
+};
+
+function mapRpcError(message: string): string {
+  for (const [key, label] of Object.entries(ERROR_MAP)) {
+    if (message.includes(key)) {
+      return label;
+    }
+  }
+  return 'Erro ao ativar código. Tente novamente.';
 }
 
 /**
- * Valida e ativa um código de ativação de academia
+ * Pré-validação (não consome licença).
+ */
+export async function previewAcademyActivationCode(code: string): Promise<{
+  valid: boolean;
+  error?: string;
+}> {
+  void code;
+  return { valid: false, error: DEPRECATED_ACADEMY_013_MESSAGE };
+}
+
+/**
+ * Ativa código de academia para o usuário autenticado (deve coincidir com userId).
  */
 export async function validateAndActivateCode(
   userId: string,
   code: string
 ): Promise<ActivationResult> {
-  const supabase = getSupabaseClient();
-
-  try {
-    // 1. Buscar academia pelo código
-    const { data: academy, error: academyError } = await supabase
-      .from('academy_subscriptions')
-      .select('*, app_plans(*)')
-      .eq('activation_code', code.toUpperCase())
-      .eq('status', 'active')
-      .single();
-
-    if (academyError || !academy) {
-      return { success: false, error: 'Código inválido ou expirado' };
-    }
-
-    // 2. Verificar se ainda há licenças disponíveis
-    if (academy.licenses_used >= academy.max_licenses) {
-      return { 
-        success: false, 
-        error: 'Código esgotado. Todas as licenças foram usadas.' 
-      };
-    }
-
-    // 3. Verificar se usuário já está vinculado a alguma academia
-    const { data: existingLink } = await supabase
-      .from('student_academy_links')
-      .select('*')
-      .eq('student_user_id', userId)
-      .eq('status', 'active')
-      .single();
-
-    if (existingLink) {
-      return { 
-        success: false, 
-        error: 'Você já está vinculado a uma academia.' 
-      };
-    }
-
-    // 4. Criar vínculo
-    const { error: linkError } = await supabase
-      .from('student_academy_links')
-      .insert({
-        student_user_id: userId,
-        academy_subscription_id: academy.id,
-        activation_code: code.toUpperCase(),
-        status: 'active',
-      });
-
-    if (linkError) {
-      logger.error('Erro ao criar vínculo com academia', 'activationCodeService', linkError);
-      return { 
-        success: false, 
-        error: 'Erro ao ativar código. Tente novamente.' 
-      };
-    }
-
-    // 5. Incrementar contador de licenças usadas
-    const { error: updateError } = await supabase
-      .from('academy_subscriptions')
-      .update({ licenses_used: academy.licenses_used + 1 })
-      .eq('id', academy.id);
-
-    if (updateError) {
-      logger.error('Erro ao atualizar contador de licenças', 'activationCodeService', updateError);
-      // Não falhar a ativação se apenas o contador falhar
-    }
-
-    logger.info(`Código ativado com sucesso para usuário ${userId}`, 'activationCodeService');
-
-    return { success: true, subscription: academy };
-  } catch (error) {
-    logger.error('Erro inesperado ao ativar código', 'activationCodeService', error);
-    return { 
-      success: false, 
-      error: 'Erro inesperado. Tente novamente.' 
-    };
+  void userId;
+  if (isSharedJoinCode(code)) {
+    return { success: false, error: DEPRECATED_ACADEMY_013_MESSAGE };
   }
+
+  const supabase = getSupabaseClient();
+  const { data: authUser } = await supabase.auth.getUser();
+
+  if (!authUser.user || authUser.user.id !== userId) {
+    return { success: false, error: 'Usuário não autenticado' };
+  }
+
+  return { success: false, error: DEPRECATED_ACADEMY_013_MESSAGE };
 }

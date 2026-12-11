@@ -1,3 +1,8 @@
+/**
+ * @deprecated Legado Nutria/FitCoach — chaves de API no cliente foram substituídas por BYOK (Edge).
+ * Mantido apenas para migração limpa de preferências antigas sem reutilizar segredos.
+ */
+
 export type ApiMode = 'paid' | 'free';
 
 export interface ApiConfig {
@@ -12,13 +17,15 @@ export const PAID_API_KEY_STORAGE_KEY = 'nutria.api.paidKey';
 export const FREE_API_KEY_STORAGE_KEY = 'nutria.api.freeKey';
 export const PROVIDER_LINK_STORAGE_KEY = 'nutria.api.providerLink';
 
-export const DEFAULT_FREE_API_KEY = 'AIzaSyAL0hVrXc3hbWrYXh7YG0icvElYma7FLOE';
-export const DEFAULT_PROVIDER_LINK = 'https://ai.google.dev/';
+/** Removido na Fase 047.1 — não usar fallback hardcoded. */
+export const DEFAULT_FREE_API_KEY = '';
+
+export const DEFAULT_PROVIDER_LINK = 'https://ai.google.dev/gemini-api/docs/api-key';
 
 const DEFAULT_CONFIG: ApiConfig = {
   mode: 'free',
   paidKey: '',
-  freeKey: DEFAULT_FREE_API_KEY,
+  freeKey: '',
   providerLink: DEFAULT_PROVIDER_LINK,
 };
 
@@ -34,67 +41,27 @@ function readLocalStorage(key: string): string {
 }
 
 /**
- * Carrega configuração de API do banco de dados (com fallback para localStorage)
+ * @deprecated Use byokCredentialService — não carrega mais chaves ativas.
  */
 export async function getStoredApiConfig(): Promise<ApiConfig> {
-  if (typeof window === 'undefined') {
-    return { ...DEFAULT_CONFIG };
-  }
+  return { ...DEFAULT_CONFIG };
+}
 
+/**
+ * @deprecated BYOK — sempre undefined no cliente.
+ */
+export function resolveActiveApiKey(_envApiKey?: string | null): string | undefined {
+  return undefined;
+}
+
+/** Remove chaves legadas do armazenamento local (não bloqueia o app). */
+export function purgeLegacyApiKeysFromLocalStorage(): void {
+  if (typeof window === 'undefined') return;
   try {
-    // Tentar carregar do banco de dados
-    const { getAppSetting } = await import('../services/databaseService');
-    const mode = (await getAppSetting<ApiMode>(API_MODE_STORAGE_KEY)) || readLocalStorage(API_MODE_STORAGE_KEY) as ApiMode;
-    const paidKey = (await getAppSetting<string>(PAID_API_KEY_STORAGE_KEY)) || readLocalStorage(PAID_API_KEY_STORAGE_KEY);
-    const freeKey = (await getAppSetting<string>(FREE_API_KEY_STORAGE_KEY)) || readLocalStorage(FREE_API_KEY_STORAGE_KEY);
-    const providerLink = (await getAppSetting<string>(PROVIDER_LINK_STORAGE_KEY)) || readLocalStorage(PROVIDER_LINK_STORAGE_KEY);
-
-    return {
-      mode: mode === 'paid' || mode === 'free' ? mode : DEFAULT_CONFIG.mode,
-      paidKey: paidKey.trim() || DEFAULT_CONFIG.paidKey,
-      freeKey: freeKey.trim() || DEFAULT_CONFIG.freeKey,
-      providerLink: providerLink.trim() || DEFAULT_CONFIG.providerLink,
-    };
-  } catch (error) {
-    // Fallback para localStorage se o banco não estiver disponível
-    const mode = readLocalStorage(API_MODE_STORAGE_KEY) as ApiMode;
-    const paidKey = readLocalStorage(PAID_API_KEY_STORAGE_KEY).trim();
-    const freeKey = readLocalStorage(FREE_API_KEY_STORAGE_KEY).trim();
-    const providerLink = readLocalStorage(PROVIDER_LINK_STORAGE_KEY).trim();
-
-    return {
-      mode: mode === 'paid' || mode === 'free' ? mode : DEFAULT_CONFIG.mode,
-      paidKey,
-      freeKey: freeKey || DEFAULT_CONFIG.freeKey,
-      providerLink: providerLink || DEFAULT_CONFIG.providerLink,
-    };
+    window.localStorage.removeItem(PAID_API_KEY_STORAGE_KEY);
+    window.localStorage.removeItem(FREE_API_KEY_STORAGE_KEY);
+    window.localStorage.removeItem(API_MODE_STORAGE_KEY);
+  } catch {
+    // ignore
   }
 }
-
-export function resolveActiveApiKey(envApiKey?: string | null): string | undefined {
-  if (typeof window === 'undefined') {
-    return envApiKey ?? DEFAULT_CONFIG.freeKey;
-  }
-
-  const config = getStoredApiConfig();
-  const fallback = envApiKey?.trim() || config.freeKey || DEFAULT_CONFIG.freeKey;
-
-  if (config.mode === 'paid' && config.paidKey) {
-    return config.paidKey;
-  }
-
-  if (config.mode === 'free' && config.freeKey) {
-    return config.freeKey;
-  }
-
-  if (config.paidKey) {
-    return config.paidKey;
-  }
-
-  if (config.freeKey) {
-    return config.freeKey;
-  }
-
-  return fallback;
-}
-

@@ -8,15 +8,24 @@ import { ToastProvider } from './components/ui/Toast';
 import { GymBrandingProvider } from './components/GymBrandingProvider';
 import { useUser } from './context/UserContext';
 import { useDeviceContext } from './context/DeviceContext';
-import { usePermissions } from './hooks/usePermissions';
+import { useAuthorization } from './context/AuthorizationContext';
+import { AppAuthenticatedPages } from './routes/AppAuthenticatedPages';
 import { getCurrentUsername } from './services/databaseService';
 // Removidos: InviteCodeEntry e LoginOrRegister - LoginPage já tem toda a funcionalidade
 import { authService } from './services/supabaseService';
 import { Logo } from './components/Logo';
 import { Gender } from './types';
 import { getAccountType } from './utils/accountType';
+import { shouldPromptWelcomeSurvey } from './utils/welcomeSurveyEligibility';
+import { usePendingCompanyAdminClaim } from './hooks/usePendingCompanyAdminClaim';
 import { redirectToSalesPage, SALES_PAGE_SECTIONS } from './constants/salesPage';
 import { verificarTesteSemIAExpirado } from './services/academiaLimitsService';
+import {
+    isSupabaseAuthCallback,
+    ingestSupabaseAuthCallbackFromUrl,
+    clearSupabaseAuthHashFromUrl,
+    SUPABASE_PASSWORD_RECOVERY_SESSION_KEY,
+} from './utils/supabaseAuthCallback';
 
 // Função auxiliar para normalizar path do hash
 const normalizePath = (hash: string) => {
@@ -32,39 +41,11 @@ const normalizePath = (hash: string) => {
 };
 
 // Lazy load das páginas para reduzir o bundle inicial
-const HomePage = lazy(() => import('./pages/HomePage'));
-const ReportsPage = lazy(() => import('./pages/ReportsPage'));
-const AnalyzerPage = lazy(() => import('./pages/AnalyzerPage'));
-const GeneratorPage = lazy(() => import('./pages/GeneratorPage'));
-const ChallengesPage = lazy(() => import('./pages/ChallengesPage'));
-const LibraryPage = lazy(() => import('./pages/LibraryPage'));
-const ProfilePage = lazy(() => import('./pages/ProfilePage'));
-const SettingsPage = lazy(() => import('./pages/SettingsPage'));
-const WellnessPlanPage = lazy(() => import('./pages/WellnessPlanPage'));
-const AnalysisPage = lazy(() => import('./pages/AnalysisPage'));
-const SmartMealPage = lazy(() => import('./pages/SmartMealPage'));
-const PrivacyPage = lazy(() => import('./pages/PrivacyPage'));
-const ProfessionalDashboardPage = lazy(() => import('./pages/ProfessionalDashboardPage'));
 const LandingPage = lazy(() => import('./pages/LandingPage'));
 const WelcomeSurveyPage = lazy(() => import('./pages/WelcomeSurveyPage'));
 const LoginPage = lazy(() => import('./pages/LoginPage'));
-const GymAdminPage = lazy(() => import('./pages/GymAdminPage'));
-const StudentManagementPage = lazy(() => import('./pages/StudentManagementPage'));
-const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage'));
-const PermissionsManagementPage = lazy(() => import('./pages/PermissionsManagementPage'));
-const TrainerWorkoutPage = lazy(() => import('./pages/TrainerWorkoutPage'));
 const VideoPresentationPage = lazy(() => import('./pages/VideoPresentationPage'));
 const PremiumPage = lazy(() => import('./pages/PremiumPage'));
-const ActivationScreen = lazy(() => import('./pages/ActivationScreen'));
-const ActivationSuccessPage = lazy(() => import('./pages/ActivationSuccessPage'));
-const SubscriptionStatusScreen = lazy(() => import('./pages/SubscriptionStatusScreen'));
-const ChangePlanPage = lazy(() => import('./pages/ChangePlanPage'));
-const CreateDefaultUsersPage = lazy(() => import('./pages/CreateDefaultUsersPage'));
-const StudentAiPlansPage = lazy(() => import('./pages/StudentAiPlansPage'));
-const CalendarPage = lazy(() => import('./pages/CalendarPage'));
-const BillingPage = lazy(() => import('./pages/BillingPage'));
-const PlansPage = lazy(() => import('./pages/PlansPage'));
-const PreconfiguredWorkoutsPage = lazy(() => import('./pages/PreconfiguredWorkoutsPage'));
 const Onboarding = lazy(() => import('./components/Onboarding'));
 
 // Componente de loading
@@ -152,9 +133,13 @@ const applyDeviceOptimizations = (device: ReturnType<typeof useDeviceContext>) =
 const App: React.FC = () => {
     const { path } = useRouter();
     const { user, setUser } = useUser();
-    const permissions = usePermissions();
+    const { snapshot: authSnapshot, loading: authLoading } = useAuthorization();
     const device = useDeviceContext();
     const [isLoggedIn, setIsLoggedIn] = useState<boolean | null>(null);
+    const pendingAdminClaim = usePendingCompanyAdminClaim(
+        typeof user?.id === 'string' ? user.id : undefined,
+        isLoggedIn === true && !!user && authSnapshot.sessionTrust === 'supabase',
+    );
 
     // Verificar se é o primeiro acesso (landing)
     const LANDING_SEEN_KEY = 'fitcoach.landing.seen';
@@ -242,6 +227,20 @@ const App: React.FC = () => {
                     
                     try {
                         console.log('[App] Verificando login...');
+
+                        if (isSupabaseAuthCallback()) {
+                            const { recovery } = await ingestSupabaseAuthCallbackFromUrl();
+                            if (recovery) {
+                                sessionStorage.setItem(SUPABASE_PASSWORD_RECOVERY_SESSION_KEY, '1');
+                            }
+                            clearSupabaseAuthHashFromUrl();
+                            window.location.hash = '#/login';
+                            initializationCompletedRef.current = true;
+                            setIsLoggedIn(false);
+                            setIsInitialized(true);
+                            clearTimeout(safetyTimeout);
+                            return;
+                        }
                         
                         // Verificar se o usuário está explicitamente na rota de login
                         // Se estiver, não fazer login automático mesmo que haja sessão
@@ -456,6 +455,9 @@ const App: React.FC = () => {
         }
         // Apenas fluxo inicial: landing -> login
         else if (!isLoggedIn) {
+            if (isSupabaseAuthCallback()) {
+                return;
+            }
             // Se hash está vazio (primeira visita), sempre mostrar landing primeiro
             if (!currentHash || currentHash === '' || currentHash === '#') {
                 targetPath = '#/landing';
@@ -583,6 +585,15 @@ const App: React.FC = () => {
 
     // Normalizar path vazio para '/' antes de todas as verificações
     const normalizedPath = !path || path === '' ? '/' : path;
+
+    // FASE 031.2 — rotas nutricionais removidas; redirecionar para plano de treino
+    const legacyNutritionRoutes = new Set(['/generator', '/analyzer', '/smart-meal']);
+    if (legacyNutritionRoutes.has(normalizedPath)) {
+        if (typeof window !== 'undefined' && window.location.hash !== '#/wellness') {
+            window.location.replace('#/wellness');
+        }
+        return <PageLoader />;
+    }
     
     // IMPORTANTE: Verificar rotas públicas ANTES de qualquer verificação de permissão
     // Isso evita que rotas como landing, presentation, welcome-survey sejam bloqueadas incorretamente
@@ -608,10 +619,6 @@ const App: React.FC = () => {
                                 } else {
                                     window.location.hash = '#/';
                                 }
-                            }}
-                            onAnalyze={() => {
-                                // Abrir scanner de foto (se implementado)
-                                window.location.hash = '#/analyzer';
                             }}
                             onDevSkip={() => {
                                 // Pular onboarding (dev mode)
@@ -664,52 +671,13 @@ const App: React.FC = () => {
         );
     }
     
-    // Verificar se é aluno tentando acessar rotas administrativas ou restritas (apenas se logado)
-    // Usar tenantRole (B2B2C) como prioridade, fallback para gymRole (compatibilidade)
-    // IMPORTANTE: Apenas alunos vinculados a academia (com academyId) são considerados alunos reais
-    // Usuários B2C individuais (sem academyId) NÃO são alunos
-    const isStudent = isLoggedIn && user && (
-        (user.tenantRole === 'student' && user.academyId) || // Aluno vinculado a academia (B2B2C)
-        (user.gymRole === 'student' && user.gymId) // Aluno com gymId (compatibilidade)
-    );
-    const adminRoutes = ['/gym-admin', '/student-management', '/professional'];
-    const restrictedRoutes = ['/privacy', '/configuracoes'];
-    const isAccessingAdminRoute = adminRoutes.includes(normalizedPath);
-    const isAccessingRestrictedRoute = restrictedRoutes.includes(normalizedPath);
-
-    // Se aluno tentar acessar rota administrativa ou restrita, mostrar loader (redirecionamento será feito pelo useEffect)
-    if (isStudent && (isAccessingAdminRoute || isAccessingRestrictedRoute) && normalizedPath !== '/welcome-survey') {
-        console.log('[App] Bloqueado: Aluno tentando acessar rota administrativa');
-        return <PageLoader />;
-    }
-
-    // Verificar se é admin (apenas se estiver logado)
-    // IMPORTANTE: Apenas considerar admin se gymRole for explicitamente 'admin' OU username for Administrador/Desenvolvedor
-    // Não considerar admin se gymRole for null, undefined, ou qualquer outro valor
-    const isDefaultAdmin = isLoggedIn && user && (user.username === 'Administrador' || user.username === 'Desenvolvedor');
-    const isAdmin = isLoggedIn && user && (
-        (user.gymRole === 'admin' && user.gymRole !== null && user.gymRole !== undefined) || 
-        isDefaultAdmin
-    );
-    const isDeveloper = isLoggedIn && user && (user.username === 'Desenvolvedor' || user.username === 'dev123');
-
-    // Se for desenvolvedor, permitir acesso a rotas administrativas e billing
-    // Permitir '/' (home), '/admin-dashboard' e '/billing' para desenvolvedores
-    const developerAllowedRoutes = ['/', '/admin-dashboard', '/billing', '/perfil'];
-    if (isDeveloper && !developerAllowedRoutes.includes(normalizedPath)) {
-        console.log('[App] Bloqueado: Desenvolvedor tentando acessar rota não permitida:', normalizedPath);
-        // Redirecionar para admin-dashboard apenas se não estiver tentando acessar billing ou outras rotas permitidas
-        return <PageLoader />;
-    }
-
-    // Rotas permitidas para administradores (incluindo welcome-survey e onboarding)
-    const adminAllowedRoutes = ['/', '/privacy', '/configuracoes', '/perfil', '/student-management', '/gym-admin', '/permissions', '/premium', '/welcome-survey', '/onboarding'];
-    const isAdminAccessingStudentRoute = isAdmin && !isDeveloper && !adminAllowedRoutes.includes(normalizedPath) && normalizedPath !== '/admin-dashboard';
-
-    // Se admin tentar acessar rota de aluno, mostrar loader (redirecionamento será feito pelo useEffect)
-    // Apenas bloquear se realmente for admin e não desenvolvedor
-    if (isAdminAccessingStudentRoute && isLoggedIn && user) {
-        console.log('[App] Bloqueado: Admin tentando acessar rota de aluno', { normalizedPath, adminAllowedRoutes, isAdmin, isDeveloper });
+    if (
+        isLoggedIn &&
+        authSnapshot.sessionTrust === 'supabase' &&
+        authLoading &&
+        normalizedPath !== '/login' &&
+        normalizedPath !== '/landing'
+    ) {
         return <PageLoader />;
     }
 
@@ -788,6 +756,23 @@ const App: React.FC = () => {
         }
     }
 
+  if (
+    isLoggedIn &&
+    user &&
+    pendingAdminClaim.ready &&
+    pendingAdminClaim.needsClaim &&
+    normalizedPath !== '/claim-academy'
+  ) {
+    if (!redirectingRef.current) {
+      window.location.hash = '#/claim-academy';
+      redirectingRef.current = true;
+      setTimeout(() => {
+        redirectingRef.current = false;
+      }, 1000);
+    }
+    return <PageLoader />;
+  }
+
     // Verificar se usuário precisa responder a enquete (APENAS APÓS LOGIN)
     // A enquete só aparece após login bem-sucedido
     if (isLoggedIn && user) {
@@ -820,22 +805,19 @@ const App: React.FC = () => {
             // 4. Não respondeu a enquete ainda
             // 5. Não está na página da enquete
             // IMPORTANTE: Enquete é APENAS para alunos vinculados a academia, NÃO para B2C puro
-            const isRealStudent = user?.tenantRole === 'student' && user?.academyId; // Aluno vinculado a academia
-            const isB2CIndividual = accountType === 'individual' && !user?.tenantRole && !user?.academyId; // B2C puro sem vínculo
-            
-            const isUserNeedingSurvey = (
-                isRealStudent && // Apenas alunos reais vinculados a academia
-                !isB2CIndividual && // Não é B2C puro
-                !hasAnsweredSurvey && 
-                normalizedPath !== '/welcome-survey'
-            );
+            const platformCtx = authSnapshot.platform.context;
+            const needsSurveyByProfile = shouldPromptWelcomeSurvey(user, {
+              isPlatformSuperAdmin: platformCtx.isPlatformSuperAdmin,
+              isPlatformDeveloper: platformCtx.isPlatformDeveloper,
+              pendingCompanyAdminClaim:
+                pendingAdminClaim.ready && pendingAdminClaim.needsClaim,
+            });
 
-            // Se usuário não respondeu a enquete, mostrar loader (redirecionamento será feito pelo useEffect)
-            // IMPORTANTE: Enquete é APENAS para alunos vinculados a academia (tenantRole === 'student' && academyId)
+            const isUserNeedingSurvey =
+                needsSurveyByProfile && !hasAnsweredSurvey && normalizedPath !== '/welcome-survey';
+
             if (isUserNeedingSurvey) {
                 console.log('[App] Aluno precisa responder enquete no primeiro acesso', { 
-                    isRealStudent, 
-                    isB2CIndividual,
                     tenantRole: user?.tenantRole, 
                     gymRole: user?.gymRole,
                     academyId: user?.academyId,
@@ -875,64 +857,6 @@ const App: React.FC = () => {
     //     trialEndDate: user?.trialEndDate
     // });
 
-    const renderPage = () => {
-        // Usar normalizedPath que já foi definido acima
-        switch (normalizedPath) {
-            case '/generator': return <GeneratorPage />;
-            case '/analyzer': return <AnalyzerPage />;
-            case '/reports': return <ReportsPage />;
-            case '/desafios': return <ChallengesPage />;
-            case '/biblioteca': return <LibraryPage />;
-            case '/perfil': return <ProfilePage />;
-            case '/configuracoes': return <SettingsPage />;
-            case '/wellness': return <WellnessPlanPage />;
-            case '/analysis': return <AnalysisPage />;
-            case '/smart-meal': return <SmartMealPage />;
-            case '/privacy': return <PrivacyPage />;
-            case '/professional': return <ProfessionalDashboardPage />;
-            case '/gym-admin': return <GymAdminPage />;
-            case '/student-management': return <StudentManagementPage />;
-            case '/trainer-workout': return <TrainerWorkoutPage />;
-            case '/admin-dashboard': return <AdminDashboardPage />;
-            case '/permissions': return <PermissionsManagementPage />;
-            case '/premium': return <PremiumPage />;
-            case '/student-ai-plans': return <StudentAiPlansPage />;
-            case '/activation': return <ActivationScreen />;
-            case '/activation-success': return <ActivationSuccessPage />;
-            case '/subscription-status': return <SubscriptionStatusScreen />;
-            case '/change-plan': return <ChangePlanPage />;
-            case '/create-default-users': return <CreateDefaultUsersPage />;
-            case '/calendar': return <CalendarPage />;
-            case '/billing': return <BillingPage />;
-            case '/plans': return <PlansPage />;
-            case '/treinos-pre-configurados': return <PreconfiguredWorkoutsPage />;
-            case '/':
-            default:
-                // Se for desenvolvedor, sempre mostrar admin-dashboard
-                if (isDeveloper) {
-                    return <AdminDashboardPage />;
-                }
-                // Se for admin (gymRole === 'admin' explicitamente OU username é Administrador), mostrar dashboard administrativo
-                // IMPORTANTE: Não redirecionar usuários novos (sem gymRole ou com gymRole null/undefined) para admin-dashboard
-                if (isAdmin && user && (user.gymRole === 'admin' || user.username === 'Administrador')) {
-                    return <AdminDashboardPage />;
-                }
-                // Verificar se é cliente B2C com assinatura ativa (após compra)
-                if (user && isLoggedIn) {
-                    const accountType = getAccountType(user);
-                    const hasActiveSubscription = user.subscriptionStatus === 'active' && 
-                                                   user.planType && 
-                                                   user.planType !== 'free';
-                    
-                    // Cliente B2C com assinatura ativa → dashboard administrativo
-                    if (accountType === 'USER_B2C' && hasActiveSubscription) {
-                        return <AdminDashboardPage />;
-                    }
-                }
-                // Para todos os outros usuários (incluindo novos usuários B2C sem assinatura), mostrar home normal
-                return <HomePage />;
-        }
-    };
 
 
 
@@ -996,7 +920,7 @@ const App: React.FC = () => {
             <ToastProvider>
                 <Layout>
                     <Suspense fallback={<PageLoader />}>
-                        {renderPage()}
+                        <AppAuthenticatedPages normalizedPath={normalizedPath} />
                     </Suspense>
                 </Layout>
             </ToastProvider>

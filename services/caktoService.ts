@@ -111,50 +111,10 @@ export async function cancelCaktoSubscription(paymentId: string): Promise<{ succ
       }
     }
     
-    // Fallback: Atualizar status localmente e confiar no webhook
-    // O webhook do Cakto atualizará o status quando o cancelamento for processado
-    const supabase = getSupabaseClient();
-    
-    // Buscar assinatura pelo payment_method_id ou provider_payment_id
-    const { data: subscription, error: findError } = await supabase
-      .from('user_subscriptions')
-      .select('id, user_id, status')
-      .or(`payment_method_id.eq.${paymentId},provider_payment_id.eq.${paymentId}`)
-      .eq('status', 'active')
-      .maybeSingle();
-    
-    if (findError || !subscription) {
-      logger.warn(`Assinatura não encontrada para paymentId ${paymentId}`, 'caktoService');
-      // Não é erro crítico - o webhook pode processar depois
-      return { success: true }; // Retorna sucesso pois o webhook processará
-    }
-    
-    // Marcar como cancelada localmente (webhook confirmará depois)
-    const { error: updateError } = await supabase
-      .from('user_subscriptions')
-      .update({
-        status: 'canceled',
-        canceled_at: new Date().toISOString(),
-        cancel_at_period_end: false,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', subscription.id);
-    
-    if (updateError) {
-      logger.error('Erro ao atualizar status local da assinatura', 'caktoService', updateError);
-      // Não falhar - o webhook processará
-    } else {
-      logger.info(`Assinatura ${subscription.id} marcada como cancelada localmente (aguardando confirmação do webhook)`, 'caktoService');
-      
-      // Desabilitar API para academia se for admin
-      try {
-        const { autoSetupGymApiKey } = await import('./gymApiKeyService');
-        await autoSetupGymApiKey(subscription.user_id, 'canceled');
-      } catch (apiKeyError) {
-        logger.warn('Erro ao desabilitar API (não crítico)', 'caktoService', apiKeyError);
-      }
-    }
-    
+    logger.info(
+      `Cancelamento Cakto solicitado para ${paymentId}. Estado local via RPC/webhook.`,
+      'caktoService'
+    );
     return { success: true };
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : 'Erro desconhecido';

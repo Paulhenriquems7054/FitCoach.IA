@@ -14,12 +14,14 @@ export const Button: React.FC<ButtonProps> = ({
   className = '',
   ...props
 }) => {
-  const baseClasses = 'inline-flex items-center justify-center font-semibold rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 dark:focus:ring-offset-slate-900 transition-all duration-200 transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50 disabled:transform-none active:scale-95';
+  const baseClasses =
+    'inline-flex items-center justify-center font-semibold rounded-lg shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900 transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.98] motion-reduce:transform-none';
 
   const variantClasses = {
-    primary: 'text-white bg-primary-600 hover:bg-primary-700 focus:ring-primary-500 bg-gradient-to-br from-primary-500 to-primary-600 hover:from-primary-600 hover:to-primary-700',
-    secondary: 'text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-700/50 border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 focus:ring-primary-500',
-    danger: 'text-white bg-red-600 hover:bg-red-700 focus:ring-red-500 bg-gradient-to-br from-red-500 to-red-600 hover:from-red-600 hover:to-red-700',
+    primary: 'text-white bg-primary-600 hover:bg-primary-700 focus-visible:ring-primary-500',
+    secondary:
+      'text-slate-700 dark:text-slate-200 bg-[var(--surface)] border border-[var(--border)] hover:bg-[var(--muted)] focus-visible:ring-primary-500',
+    danger: 'text-white bg-red-600 hover:bg-red-700 focus-visible:ring-red-500',
   };
 
   const sizeClasses = {

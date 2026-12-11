@@ -119,7 +119,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
               <option value="weight-loss">Perda de Peso</option>
               <option value="muscle-gain">Ganho de Massa</option>
               <option value="fitness">Fitness</option>
-              <option value="nutrition">Nutrição</option>
+              <option value="training">Grupo de treino</option>
             </select>
           </div>
 

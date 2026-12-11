@@ -26,5 +26,8 @@ dist-ssr
 # Backend folder (separate project)
 backend/
 
+# Cópia local do catálogo OpenGym (usar public/data + scripts; não versionar)
+openGym-main/
+
 # Pasta fonte de GIFs (não versionada - usar apenas public/GIFS)
 Gifs Animados/

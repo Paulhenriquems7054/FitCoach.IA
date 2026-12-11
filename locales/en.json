@@ -6,9 +6,9 @@
     },
     "sidebar": {
         "home": "Home",
-        "planGenerator": "Plan Generator",
-        "smartMeal": "Smart Meal",
-        "plateAnalyzer": "Plate Analyzer",
+        "planGenerator": "Workout Plans",
+        "smartMeal": "Quick Workouts",
+        "plateAnalyzer": "Progress Analysis",
         "aiChat": "AI Chat",
         "progressAnalysis": "Progress Analysis",
         "aiReports": "AI Reports",
@@ -25,16 +25,16 @@
     },
     "home": {
         "greeting": "Hello, {{name}}!",
-        "welcome_back": "Welcome back to your wellness center.",
+        "welcome_back": "Welcome back to your training hub.",
         "coach_tip": {
             "title": "AI Coach Tip"
         },
         "smart_navigation": {
             "title": "Smart Navigation",
-            "generator_title": "Generate Meal Plan",
-            "generator_desc": "Create a new daily plan with AI.",
-            "library_title": "Nutritional Library",
-            "library_desc": "Explore personalized recipes.",
+            "generator_title": "Generate Workout Plan",
+            "generator_desc": "Create a weekly plan with AI.",
+            "library_title": "Exercise Library",
+            "library_desc": "Explore movements and workouts.",
             "challenges_title": "Challenges & Achievements",
             "challenges_desc": "Complete tasks and earn points."
         },
@@ -46,9 +46,9 @@
         }
     },
     "meal_plan": {
-        "title": "Your Meal Plan",
+        "title": "Your Workout Plan",
         "export_pdf": "Export PDF",
-        "why_this_meal": "Why this meal?",
+        "why_this_meal": "Why this workout?",
         "observations_title": "Observations from FitCoach.IA",
         "explanation": {
             "title": "AI Analysis for",

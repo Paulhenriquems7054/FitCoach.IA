@@ -6,9 +6,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { checkSubscriptionStatus, SubscriptionStatus } from '../services/subscriptionService';
 import { useUser } from '../context/UserContext';
+import { isDeveloper as isPlatformDeveloperUser } from '../utils/developerUtils';
+import { usePlatformAuthorization } from './usePlatformAuthorization';
 
 export function useSubscription() {
   const { user } = useUser();
+  const platformAuth = usePlatformAuthorization();
   const [status, setStatus] = useState<SubscriptionStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -20,13 +23,15 @@ export function useSubscription() {
       return;
     }
 
-    // Usuário desenvolvedor prioritário: sempre Premium, sem limites
-    if (user.username === 'dev123' || user.username === 'dev' || user.nome === 'Desenvolvedor') {
+    if (platformAuth.loading) {
+      return;
+    }
+
+    if (platformAuth.platformKnown && isPlatformDeveloperUser(user)) {
       const devStatus: SubscriptionStatus = {
         isActive: true,
         planType: 'developer',
         features: {
-          photoAnalysis: true,
           workoutAnalysis: true,
           customWorkouts: true,
           textChat: true,
@@ -56,7 +61,7 @@ export function useSubscription() {
     } finally {
       setLoading(false);
     }
-  }, [user?.id, user?.username]);
+  }, [user, platformAuth.loading, platformAuth.platformKnown]);
 
   useEffect(() => {
     refresh();

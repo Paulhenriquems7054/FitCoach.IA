@@ -113,10 +113,12 @@ export interface User {
   };
   dataPermissions?: {
     allowWeightHistory: boolean;
-    allowMealPlans: boolean;
-    allowPhotoAnalysis: boolean;
     allowWorkoutData: boolean;
     allowChatHistory: boolean;
+    /** Legado — ignorado pelo app após FASE 031 */
+    allowMealPlans?: boolean;
+    /** Legado — ignorado pelo app após FASE 031 */
+    allowPhotoAnalysis?: boolean;
   };
   securitySettings?: {
     biometricEnabled: boolean;
@@ -197,54 +199,9 @@ export interface LoginCredentials {
   password: string;
 }
 
-export interface MacroNutrients {
-  proteinas_g: number;
-  carboidratos_g: number;
-  gorduras_g: number;
-}
-
-export interface Meal {
-  refeicao: string;
-  horario_sugerido: string;
-  alimentos: string[];
-  calorias: number;
-  macros: MacroNutrients;
-}
-
-export type MealPlan = Meal[];
-
-export interface DailySummary {
-    total_calorias: number;
-    total_proteinas_g: number;
-    total_carboidratos_g: number;
-    total_gorduras_g: number;
-}
-
-export interface GeminiMealPlanResponse {
-    planoAlimentar: MealPlan;
-    resumo_diario: DailySummary;
-    observacoes: string;
-}
-
 export interface ChatMessage {
     role: 'user' | 'model';
     text: string;
-}
-
-export interface AnalyzedFoodItem {
-    alimento: string;
-    quantidade_estimada: string;
-}
-
-export interface MealAnalysisResponse {
-    alimentos_identificados: AnalyzedFoodItem[];
-    estimativa_nutricional: {
-        total_calorias: number;
-        total_proteinas_g: number;
-        total_carboidratos_g: number;
-        total_gorduras_g: number;
-    };
-    avaliacao_geral: string;
 }
 
 export interface Challenge {
@@ -262,20 +219,6 @@ export interface Achievement {
     check: (user: User) => boolean;
 }
 
-
-export interface Recipe {
-    nome_receita: string;
-    descricao: string;
-    tempo_preparo_min: number;
-    ingredientes: string[];
-    instrucoes: string[];
-    informacao_nutricional: {
-        calorias: number;
-        proteinas_g: number;
-        carboidratos_g: number;
-        gorduras_g: number;
-    }
-}
 
 export interface ModerationResult {
     is_safe: boolean;
@@ -315,7 +258,9 @@ export interface WellnessTips {
     horario_treino?: string;
     descanso?: string;
     sono?: string;
+    /** Legado (planos antigos); UI usa como dica de recuperação */
     nutricao?: string;
+    recuperacao?: string;
 }
 
 export interface WellnessPlan {
@@ -346,44 +291,6 @@ export interface Patient {
     goal: Goal;
     lastCheckin: string;
     progress: 'on_track' | 'stagnated' | 'behind';
-}
-
-/**
- * Interface para cupons de desconto
- */
-export interface Coupon {
-    id?: string;
-    code: string; // Código único do cupom (ex: ACADEMIA-VIP)
-    planLinked: 'free' | 'monthly' | 'annual_vip' | 'academy_starter' | 'academy_growth' | 'academy_pro' | 'personal_team_5' | 'personal_team_15';
-    maxUses: number; // Quantas pessoas podem usar
-    currentUses: number; // Contador atual
-    isActive: boolean;
-    description?: string;
-    discountPercentage?: number; // Percentual de desconto (opcional)
-    discountAmount?: number; // Valor fixo de desconto (opcional)
-    validFrom?: string; // ISO date string
-    validUntil?: string; // ISO date string (NULL = sem expiração)
-    createdBy?: string; // UUID do usuário que criou
-    metadata?: Record<string, any>;
-    createdAt?: string;
-    updatedAt?: string;
-    // Campos para vínculo com Cakto
-    caktoCustomerId?: string | null; // ID do cliente Cakto vinculado ao cupom
-    linkedAccountsCount?: number; // Número de contas já vinculadas
-    maxLinkedAccounts?: number | null; // Limite máximo de contas (NULL = ilimitado)
-}
-
-/**
- * Interface para vínculo entre usuário e cupom
- */
-export interface UserCouponLink {
-    id?: string;
-    userId: string; // ID do usuário
-    couponId: string; // ID do cupom
-    linkedAt?: string; // ISO date string - quando foi vinculado
-    metadata?: Record<string, any>;
-    createdAt?: string;
-    updatedAt?: string;
 }
 
 /**

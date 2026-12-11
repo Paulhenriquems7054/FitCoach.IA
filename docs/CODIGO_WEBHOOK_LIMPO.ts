@@ -165,8 +165,6 @@ serve(async (req) => {
           matricula: null,
           data_permissions: {
             allowWeightHistory: true,
-            allowMealPlans: true,
-            allowPhotoAnalysis: true,
             allowWorkoutData: true,
             allowChatHistory: true,
           },

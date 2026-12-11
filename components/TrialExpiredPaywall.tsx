@@ -84,19 +84,19 @@ export const TrialExpiredPaywall: React.FC = () => {
                         <ul className="space-y-2 text-slate-700 dark:text-slate-300">
                             <li className="flex items-start gap-2">
                                 <span className="text-primary-600 dark:text-primary-400 mt-1">✓</span>
-                                <span>Chat inteligente para tirar dúvidas sobre nutrição e treino</span>
+                                <span>Chat inteligente para dúvidas sobre treino, técnica e periodização</span>
                             </li>
                             <li className="flex items-start gap-2">
                                 <span className="text-primary-600 dark:text-primary-400 mt-1">✓</span>
-                                <span>Análise de pratos por foto</span>
+                                <span>Planos de treino e bem-estar com IA</span>
                             </li>
                             <li className="flex items-start gap-2">
                                 <span className="text-primary-600 dark:text-primary-400 mt-1">✓</span>
-                                <span>Planos alimentares personalizados</span>
+                                <span>Biblioteca de exercícios e progressão</span>
                             </li>
                             <li className="flex items-start gap-2">
                                 <span className="text-primary-600 dark:text-primary-400 mt-1">✓</span>
-                                <span>Conversa por voz com assistente nutricional</span>
+                                <span>Conversa por voz com coach de treino</span>
                             </li>
                         </ul>
             </div>

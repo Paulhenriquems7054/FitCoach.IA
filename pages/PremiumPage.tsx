@@ -970,7 +970,7 @@ const PremiumPage: React.FC = () => {
                                     Plano Manual (Sem IA) - Economia
                                 </h2>
                                 <p className="text-slate-600 dark:text-slate-400 mb-4">
-                                    Acesso ao app sem IA - apenas gestão manual de treinos e nutrição. <strong>Economia de 57%</strong> comparado ao plano com IA.
+                                    Acesso ao app sem IA — gestão manual de treinos e alunos. <strong>Economia de 57%</strong> comparado ao plano com IA.
                                 </p>
                                 <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg p-4 max-w-2xl mx-auto mb-4">
                                     <p className="text-sm text-green-800 dark:text-green-200 font-semibold">
@@ -980,7 +980,7 @@ const PremiumPage: React.FC = () => {
                                 <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-4 max-w-2xl mx-auto">
                                     <p className="text-sm text-amber-800 dark:text-amber-200">
                                         ⚠️ <strong>Não inclui:</strong> Chat IA, análise de imagens e conversas de voz. 
-                                        Apenas gestão manual de treinos e nutrição.
+                                        Apenas gestão manual de treinos e acompanhamento físico.
                                     </p>
                                 </div>
                             </div>

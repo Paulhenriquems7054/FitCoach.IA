@@ -9,6 +9,10 @@ import { logger } from '../utils/logger';
 import type { User } from '../types';
 import { checkAccess, updateTrialStatus } from './trialAccessService';
 import { isDeveloper } from '../utils/developerUtils';
+import {
+  allowVoiceOnTechnicalVerificationFailure,
+  allowVoiceWithoutResolvedUser,
+} from './usageLimitPolicy';
 
 export interface VoiceUsageStatus {
     canUse: boolean;
@@ -78,18 +82,24 @@ export async function checkVoiceUsage(): Promise<VoiceUsageStatus> {
         }
         
         if (!user) {
-            // FAIL-OPEN: Se não encontrar usuário, permitir uso ao invés de bloquear
-            console.log('[checkVoiceUsage] ⚠️ Usuário não encontrado - permitindo uso (fail-open)');
-            if (import.meta.env.DEV) {
-                console.warn('[checkVoiceUsage] Usuário não encontrado. Permitindo uso por segurança (fail-open).');
+            if (allowVoiceWithoutResolvedUser()) {
+                console.log('[checkVoiceUsage] Usuário não encontrado — fail-open (VITE_USAGE_LIMIT_RELAXED)');
+                return {
+                    canUse: true,
+                    remainingDaily: Infinity,
+                    remainingBoost: 0,
+                    remainingReserve: 0,
+                    totalRemaining: Infinity,
+                    isUnlimited: true,
+                };
             }
             return {
-                canUse: true,
-                remainingDaily: Infinity,
+                canUse: false,
+                remainingDaily: 0,
                 remainingBoost: 0,
                 remainingReserve: 0,
-                totalRemaining: Infinity,
-                isUnlimited: true
+                totalRemaining: 0,
+                error: 'Usuário não autenticado. Faça login para usar voz.',
             };
         }
         
@@ -151,18 +161,25 @@ export async function checkVoiceUsage(): Promise<VoiceUsageStatus> {
                 error?.message?.includes('network') ||
                 error?.message?.includes('fetch');
 
-            if (isTechnicalError) {
-                // Erro técnico: permitir uso (fail-open)
-                if (import.meta.env.DEV) {
-                    console.warn('[checkVoiceUsage] Erro técnico ao buscar do Supabase. Permitindo uso (fail-open).', error);
-                }
+            if (isTechnicalError && allowVoiceOnTechnicalVerificationFailure()) {
+                console.warn('[checkVoiceUsage] Erro técnico — fail-open (VITE_USAGE_LIMIT_RELAXED)', error);
                 return {
                     canUse: true,
                     remainingDaily: Infinity,
                     remainingBoost: 0,
                     remainingReserve: 0,
                     totalRemaining: Infinity,
-                    isUnlimited: true
+                    isUnlimited: true,
+                };
+            }
+            if (isTechnicalError) {
+                return {
+                    canUse: false,
+                    remainingDaily: 0,
+                    remainingBoost: 0,
+                    remainingReserve: 0,
+                    totalRemaining: 0,
+                    error: 'Não foi possível verificar limites de voz. Tente novamente.',
                 };
             }
 
@@ -175,17 +192,14 @@ export async function checkVoiceUsage(): Promise<VoiceUsageStatus> {
             const totalRemaining = remainingDaily + reserveBalance;
 
             // Se dados locais também não têm limite, permitir uso (fail-open)
-            if (totalRemaining <= 0 && !dailyLimit) {
-                if (import.meta.env.DEV) {
-                    console.warn('[checkVoiceUsage] Sem dados de limite disponíveis. Permitindo uso (fail-open).');
-                }
+            if (totalRemaining <= 0 && !dailyLimit && allowVoiceOnTechnicalVerificationFailure()) {
                 return {
                     canUse: true,
                     remainingDaily: Infinity,
                     remainingBoost: 0,
                     remainingReserve: 0,
                     totalRemaining: Infinity,
-                    isUnlimited: true
+                    isUnlimited: true,
                 };
             }
 
@@ -295,34 +309,26 @@ export async function checkVoiceUsage(): Promise<VoiceUsageStatus> {
             error?.message?.includes('fetch') ||
             error?.message?.includes('Failed to fetch');
 
-        if (isTechnicalError) {
-            // Erro técnico: permitir uso (fail-open)
-            if (import.meta.env.DEV) {
-                console.warn('[checkVoiceUsage] Erro técnico na verificação. Permitindo uso (fail-open).', error);
-            }
-            logger.warn('Erro técnico ao verificar uso de voz - permitindo uso (fail-open)', 'usageLimitService', error);
+        if (isTechnicalError && allowVoiceOnTechnicalVerificationFailure()) {
+            logger.warn('Erro técnico voz — fail-open (relaxado)', 'usageLimitService', error);
             return {
                 canUse: true,
                 remainingDaily: Infinity,
                 remainingBoost: 0,
                 remainingReserve: 0,
                 totalRemaining: Infinity,
-                isUnlimited: true
+                isUnlimited: true,
             };
         }
 
-        // Outro tipo de erro: também permitir uso por segurança (fail-open)
-        if (import.meta.env.DEV) {
-            console.warn('[checkVoiceUsage] Erro na verificação. Permitindo uso por segurança (fail-open).', error);
-        }
-        logger.warn('Erro ao verificar uso de voz - permitindo uso por segurança (fail-open)', 'usageLimitService', error);
+        logger.warn('Erro ao verificar uso de voz — fail-closed', 'usageLimitService', error);
         return {
-            canUse: true,
-            remainingDaily: Infinity,
+            canUse: false,
+            remainingDaily: 0,
             remainingBoost: 0,
             remainingReserve: 0,
-            totalRemaining: Infinity,
-            isUnlimited: true
+            totalRemaining: 0,
+            error: 'Não foi possível verificar limites de voz.',
         };
     }
 }
@@ -330,178 +336,44 @@ export async function checkVoiceUsage(): Promise<VoiceUsageStatus> {
 /**
  * Consome segundos de voz (primeiro do limite diário, depois do upsell)
  */
-export async function consumeVoiceSeconds(seconds: number): Promise<{ success: boolean; error?: string }> {
+export async function consumeVoiceSeconds(seconds: number): Promise<{ success: boolean; error?: string; code?: string }> {
     try {
         const user = await getUser();
         if (!user || !user.id) {
-            return { success: false, error: 'Usuário não encontrado' };
+            return { success: false, error: 'Usuário não encontrado', code: 'NOT_AUTHENTICATED' };
         }
 
-        // Desenvolvedor não consome segundos (acesso ilimitado)
         if (isDeveloper(user)) {
-            return { success: true };
+            return { success: true, code: 'DEVELOPER_BYPASS' };
         }
 
         const supabase = getSupabaseClient();
-        
-        // Buscar dados atuais
-        const { data: userData, error: fetchError } = await supabase
-            .from('users')
-            .select('voice_daily_limit_seconds, voice_used_today_seconds, voice_balance_upsell, last_usage_date, boost_minutes_balance, boost_expires_at')
-            .eq('id', user.id)
-            .single();
+        const { data, error } = await supabase.rpc('consume_b2c_voice_seconds', {
+            p_seconds: Math.floor(seconds),
+        });
 
-        if (fetchError || !userData) {
-            return { success: false, error: 'Erro ao buscar dados do usuário' };
+        if (error) {
+            logger.error('Erro RPC consume_b2c_voice_seconds', 'usageLimitService', error);
+            return { success: false, error: 'Erro ao registrar consumo', code: 'OPERATIONAL_ERROR' };
         }
 
-        const now = new Date();
-        const today = now.toISOString().split('T')[0];
-        const lastUsageDate = userData.last_usage_date ? new Date(userData.last_usage_date).toISOString().split('T')[0] : null;
-        
-        // Reset diário (free)
-        let usedToday = userData.voice_used_today_seconds || 0;
-        if (lastUsageDate !== today) {
-            usedToday = 0;
-        }
-
-        const dailyLimit = userData.voice_daily_limit_seconds || 900; // 15 min
-        let reserveBalance = userData.voice_balance_upsell || 0; // segundos
-
-        // Boost (Ajuda Rápida) - do campo boost_minutes_balance
-        let boostMinutes = userData.boost_minutes_balance || 0;
-        let boostExpiresAt = userData.boost_expires_at ? new Date(userData.boost_expires_at) : null;
-
-        if (boostExpiresAt && boostExpiresAt <= now) {
-            // Boost expirado
-            boostMinutes = 0;
-            boostExpiresAt = null;
-        }
-
-        // Verificar recargas TURBO ativas na tabela recharges
-        // Isso garante que recargas ativas sejam consideradas mesmo se ainda não aplicadas ao boost
-        const { data: allTurboRecharges } = await supabase
-            .from('recharges')
-            .select('quantity, valid_until, expires_at')
-            .eq('user_id', user.id)
-            .eq('recharge_type', 'turbo')
-            .eq('status', 'active')
-            .order('created_at', { ascending: false });
-
-        // Filtrar recargas válidas (que não expiraram)
-        if (allTurboRecharges && allTurboRecharges.length > 0) {
-            for (const recharge of allTurboRecharges) {
-                const validUntil = recharge.valid_until || recharge.expires_at;
-                if (validUntil) {
-                    const validDate = new Date(validUntil);
-                    if (validDate > now) {
-                        // Adicionar quantidade da recarga (em minutos) ao boost
-                        const rechargeMinutes = recharge.quantity || 0;
-                        boostMinutes += rechargeMinutes;
-                    }
-                }
+        const result = data as { ok?: boolean; code?: string; message?: string } | null;
+        if (!result?.ok) {
+            const code = result?.code ?? 'UNKNOWN';
+            if (code === 'LIMIT_REACHED') {
+                return { success: false, error: result?.message || 'LIMIT_REACHED', code };
             }
+            return {
+                success: false,
+                error: result?.message || 'Erro ao registrar consumo',
+                code,
+            };
         }
 
-        // 1) Verificar ilimitado (Passe Livre 30 dias)
-        const { data: activePassLibre } = await supabase
-            .from('recharges')
-            .select('expires_at')
-            .eq('user_id', user.id)
-            .eq('recharge_type', 'pass_libre')
-            .eq('status', 'active')
-            .gt('expires_at', now.toISOString())
-            .order('expires_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
-
-        if (activePassLibre?.expires_at && new Date(activePassLibre.expires_at) > now) {
-            // Conversa ilimitada ativa: não desconta nenhum saldo
-            return { success: true };
-        }
-
-        // 2) Consumo em cascata: diário -> boost -> reserva
-        const remainingDaily = Math.max(0, dailyLimit - usedToday);
-        let toConsume = seconds;
-        let newUsedToday = usedToday;
-        let newBoostMinutes = boostMinutes;
-        let newBoostExpiresAt = boostExpiresAt;
-        let newReserveBalance = reserveBalance;
-
-        // 2.1 Free diário
-        if (remainingDaily > 0) {
-            const consumeFromDaily = Math.min(toConsume, remainingDaily);
-            newUsedToday = usedToday + consumeFromDaily;
-            toConsume -= consumeFromDaily;
-        }
-
-        // 2.2 Boost (Ajuda Rápida) - em minutos
-        if (toConsume > 0 && boostMinutes > 0) {
-            const boostSeconds = boostMinutes * 60;
-            const consumeFromBoost = Math.min(toConsume, boostSeconds);
-            const remainingBoostSeconds = boostSeconds - consumeFromBoost;
-            newBoostMinutes = Math.floor(remainingBoostSeconds / 60);
-            toConsume -= consumeFromBoost;
-
-            // Se acabou o boost, limpar validade
-            if (newBoostMinutes <= 0) {
-                newBoostMinutes = 0;
-                newBoostExpiresAt = null;
-            }
-        }
-
-        // 2.3 Banco de Reserva
-        if (toConsume > 0 && reserveBalance > 0) {
-            const consumeFromReserve = Math.min(toConsume, reserveBalance);
-            newReserveBalance = reserveBalance - consumeFromReserve;
-            toConsume -= consumeFromReserve;
-        }
-
-        // Se ainda sobrou, não pode consumir
-        if (toConsume > 0) {
-            return { success: false, error: 'LIMIT_REACHED' };
-        }
-
-        // Registrar uso no trial (alunos e usuários indicados têm trial de 3 dias)
-        const userDataWithTrial = userData as any;
-        let trialVoiceTotal = userDataWithTrial.trial_voice_total_seconds || 0;
-        const isInTrial = user.trialActive === true && 
-                         user.trialExpiresAt && 
-                         new Date(user.trialExpiresAt) > new Date();
-        
-        if (isInTrial) {
-            trialVoiceTotal += seconds;
-        }
-
-        // Atualizar no Supabase
-        const updatePayload: Record<string, any> = {
-            voice_used_today_seconds: newUsedToday,
-            voice_balance_upsell: newReserveBalance,
-            last_usage_date: today
-        };
-
-        updatePayload.boost_minutes_balance = newBoostMinutes;
-        updatePayload.boost_expires_at = newBoostExpiresAt ? newBoostExpiresAt.toISOString() : null;
-        
-        // Adicionar total usado no trial se estiver em trial
-        if (isInTrial) {
-            updatePayload.trial_voice_total_seconds = trialVoiceTotal;
-        }
-
-        const { error: updateError } = await supabase
-            .from('users')
-            .update(updatePayload)
-            .eq('id', user.id);
-
-        if (updateError) {
-            logger.error('Erro ao atualizar uso de voz', 'usageLimitService', updateError);
-            return { success: false, error: 'Erro ao atualizar uso' };
-        }
-
-        return { success: true };
+        return { success: true, code: result.code };
     } catch (error) {
         logger.error('Erro ao consumir segundos de voz', 'usageLimitService', error);
-        return { success: false, error: 'Erro ao processar consumo' };
+        return { success: false, error: 'Erro ao processar consumo', code: 'OPERATIONAL_ERROR' };
     }
 }
 
@@ -597,52 +469,39 @@ export async function checkTextUsage(): Promise<TextUsageStatus> {
 /**
  * Incrementa contador de mensagens de texto
  */
-export async function incrementTextMessageCount(): Promise<{ success: boolean; error?: string }> {
+export async function incrementTextMessageCount(): Promise<{ success: boolean; error?: string; code?: string }> {
     try {
         const user = await getUser();
         if (!user || !user.id) {
-            return { success: false, error: 'Usuário não encontrado' };
+            return { success: false, error: 'Usuário não encontrado', code: 'NOT_AUTHENTICATED' };
+        }
+
+        if (isDeveloper(user)) {
+            return { success: true, code: 'DEVELOPER_BYPASS' };
         }
 
         const supabase = getSupabaseClient();
-        const today = new Date().toISOString().split('T')[0];
+        const { data, error } = await supabase.rpc('consume_b2c_text_message');
 
-        // Buscar dados atuais
-        const { data: userData, error: fetchError } = await supabase
-            .from('users')
-            .select('text_msg_count_today, last_msg_date')
-            .eq('id', user.id)
-            .single();
-
-        let countToday = 0;
-        if (!fetchError && userData) {
-            // Resetar se mudou o dia
-            const lastMsgDate = userData.last_msg_date ? new Date(userData.last_msg_date).toISOString().split('T')[0] : null;
-            if (lastMsgDate !== today) {
-                countToday = 0;
-            } else {
-                countToday = userData.text_msg_count_today || 0;
-            }
+        if (error) {
+            logger.error('Erro RPC consume_b2c_text_message', 'usageLimitService', error);
+            return { success: false, error: 'Erro ao registrar mensagem', code: 'OPERATIONAL_ERROR' };
         }
 
-        // Incrementar
-        const { error: updateError } = await supabase
-            .from('users')
-            .update({
-                text_msg_count_today: countToday + 1,
-                last_msg_date: today
-            })
-            .eq('id', user.id);
-
-        if (updateError) {
-            logger.error('Erro ao incrementar contador de texto', 'usageLimitService', updateError);
-            return { success: false, error: 'Erro ao atualizar contador' };
+        const result = data as { ok?: boolean; code?: string; message?: string } | null;
+        if (!result?.ok) {
+            const code = result?.code ?? 'UNKNOWN';
+            return {
+                success: false,
+                error: result?.message || 'Erro ao registrar mensagem',
+                code,
+            };
         }
 
-        return { success: true };
+        return { success: true, code: result.code };
     } catch (error) {
         logger.error('Erro ao incrementar contador de texto', 'usageLimitService', error);
-        return { success: false, error: 'Erro ao processar' };
+        return { success: false, error: 'Erro ao processar', code: 'OPERATIONAL_ERROR' };
     }
 }
 
@@ -651,30 +510,11 @@ export async function incrementTextMessageCount(): Promise<{ success: boolean; e
  */
 async function resetDailyCountersIfNeeded(user: User): Promise<void> {
     try {
-        const today = new Date().toISOString().split('T')[0];
-        const lastUsageDate = user.lastUsageDate ? new Date(user.lastUsageDate).toISOString().split('T')[0] : null;
-        const lastMsgDate = user.lastMsgDate ? new Date(user.lastMsgDate).toISOString().split('T')[0] : null;
-
+        if (!user.id) return;
         const supabase = getSupabaseClient();
-        const updates: any = {};
-
-        // Resetar voz se necessário
-        if (lastUsageDate !== today && user.id) {
-            updates.voice_used_today_seconds = 0;
-            updates.last_usage_date = today;
-        }
-
-        // Resetar texto se necessário
-        if (lastMsgDate !== today && user.id) {
-            updates.text_msg_count_today = 0;
-            updates.last_msg_date = today;
-        }
-
-        if (Object.keys(updates).length > 0 && user.id) {
-            await supabase
-                .from('users')
-                .update(updates)
-                .eq('id', user.id);
+        const { error } = await supabase.rpc('reset_b2c_daily_counters_if_needed');
+        if (error) {
+            logger.warn('Erro ao resetar contadores via RPC', 'usageLimitService', error);
         }
     } catch (error) {
         logger.warn('Erro ao resetar contadores', 'usageLimitService', error);

@@ -249,8 +249,8 @@ BEGIN
         0,
             ARRAY[]::text[],
         false,
-        'professional',
-        'admin',
+        'developer',
+        'student',
         NULL,
         false,
         'monthly',
@@ -277,10 +277,19 @@ BEGIN
     ON CONFLICT (id) DO UPDATE SET
         nome = EXCLUDED.nome,
         username = EXCLUDED.username,
+        role = EXCLUDED.role,
         gym_role = EXCLUDED.gym_role,
         plan_type = EXCLUDED.plan_type,
         subscription_status = EXCLUDED.subscription_status,
         updated_at = NOW();
+
+    IF dev_user_id IS NOT NULL THEN
+        UPDATE public.platform_admin_roles
+        SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
+        WHERE user_id = dev_user_id AND role = 'platform_developer' AND status = 'active';
+        INSERT INTO public.platform_admin_roles (user_id, role, status)
+        VALUES (dev_user_id, 'platform_developer', 'active');
+    END IF;
 
     -- Perfil do Administrador
     INSERT INTO public.users (
@@ -327,8 +336,8 @@ BEGIN
         0,
             ARRAY[]::text[],
         false,
-        'professional',
-        'admin',
+        'user',
+        'student',
         NULL,
         false,
         'monthly',
@@ -355,10 +364,19 @@ BEGIN
     ON CONFLICT (id) DO UPDATE SET
         nome = EXCLUDED.nome,
         username = EXCLUDED.username,
+        role = EXCLUDED.role,
         gym_role = EXCLUDED.gym_role,
         plan_type = EXCLUDED.plan_type,
         subscription_status = EXCLUDED.subscription_status,
         updated_at = NOW();
+
+    IF admin_user_id IS NOT NULL THEN
+        UPDATE public.platform_admin_roles
+        SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
+        WHERE user_id = admin_user_id AND role = 'platform_super_admin' AND status = 'active';
+        INSERT INTO public.platform_admin_roles (user_id, role, status)
+        VALUES (admin_user_id, 'platform_super_admin', 'active');
+    END IF;
 
     RAISE NOTICE 'Usuários padrões criados/atualizados com sucesso!';
     RAISE NOTICE 'Desenvolvedor - ID: %', dev_user_id;

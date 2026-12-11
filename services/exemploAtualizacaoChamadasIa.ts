@@ -1,8 +1,8 @@
 /**
  * EXEMPLO: Como Atualizar Chamadas IA para Novo Modelo
- * 
- * Este arquivo mostra como atualizar os serviços que fazem chamadas à IA
- * para usar o novo sistema de verificação de limites (academia + modo demo)
+ *
+ * Documentação de referência — excluído do `tsc` (ver tsconfig.json exclude).
+ * Trechos com `...` nas assinaturas são pseudo-código; não importar em produção.
  */
 
 // ============================================
@@ -95,15 +95,14 @@ export async function sendMessageToGemini(
 }
 
 // ============================================
-// EXEMPLO 2: Atualizar processImageWithGemini (análise de imagem)
+// EXEMPLO 2: Visão para contexto de treino (ex.: vídeo de execução — não refeição)
 // ============================================
 
-export async function processImageWithGemini(...) {
+export async function processWorkoutVideoWithGemini(...) {
   try {
-    // 1. Verificar acesso
     const { getUser } = await import('../../services/databaseService');
     const user = await getUser();
-    
+
     if (user) {
       await assertNovoAiAccessOrThrow(user, 'vision');
     }
@@ -114,10 +113,8 @@ export async function processImageWithGemini(...) {
     }
   }
 
-  // 2. Fazer chamada IA
-  // ... código de análise de imagem ...
+  // Prompt deve focar em técnica, amplitude e segurança do movimento — não análise nutricional.
 
-  // 3. Consumir uso após sucesso
   try {
     const { getUser } = await import('../../services/databaseService');
     const user = await getUser();

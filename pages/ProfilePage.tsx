@@ -6,12 +6,15 @@ import { Button } from '../components/ui/Button';
 import { PhotoUploader } from '../components/ui/PhotoUploader';
 import { useToast } from '../components/ui/Toast';
 import { saveUser, resetPassword, getUserByUsername, updateUsername } from '../services/databaseService';
+import { useAuthorizationFlags } from '../hooks/useAuthorizationFlags';
 
 const ProfilePage: React.FC = () => {
     const { user, setUser } = useUser();
     const { showSuccess, showError } = useToast();
-    const isAdmin = user.gymRole === 'admin' || user.username === 'Administrador' || user.username === 'Desenvolvedor';
-    const isDefaultUser = user.username === 'Administrador' || user.username === 'Desenvolvedor';
+    const auth = useAuthorizationFlags();
+    const isAdmin = auth.canManageGym;
+    /** Gestão de credenciais demo locais — somente Super Admin de plataforma. */
+    const isDefaultUser = auth.isPlatformSuperAdmin;
     
     // Estado para perfil pessoal (alunos/treinadores)
     const [isEditing, setIsEditing] = React.useState(false);

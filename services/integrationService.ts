@@ -1,6 +1,5 @@
 /**
- * Serviço de Integrações com Apps de Terceiros
- * MyFitnessPal, Strava, Spotify, etc
+ * Integrações com apps de treino e bem-estar (Strava, Spotify, etc.)
  */
 
 import { logger } from '../utils/logger';
@@ -8,52 +7,27 @@ import { logger } from '../utils/logger';
 export interface ThirdPartyIntegration {
   id: string;
   name: string;
-  type: 'nutrition' | 'fitness' | 'music' | 'social';
+  type: 'fitness' | 'music' | 'social';
   connected: boolean;
   lastSync?: string;
-  config?: any;
+  config?: Record<string, unknown>;
 }
 
 export interface IntegrationData {
-  calories?: number;
   steps?: number;
   distance?: number;
-  workouts?: any[];
-  playlists?: any[];
+  workouts?: unknown[];
+  playlists?: unknown[];
 }
 
 class IntegrationService {
   private integrations: ThirdPartyIntegration[] = [];
 
   /**
-   * Conecta com MyFitnessPal
-   */
-  async connectMyFitnessPal(): Promise<boolean> {
-    try {
-      // Em produção, usar MyFitnessPal API
-      const integration: ThirdPartyIntegration = {
-        id: 'myfitnesspal',
-        name: 'MyFitnessPal',
-        type: 'nutrition',
-        connected: true,
-        lastSync: new Date().toISOString(),
-      };
-
-      this.integrations.push(integration);
-      logger.info('MyFitnessPal conectado', 'integrationService');
-      return true;
-    } catch (error) {
-      logger.error('Erro ao conectar MyFitnessPal', 'integrationService', error);
-      return false;
-    }
-  }
-
-  /**
    * Conecta com Strava
    */
   async connectStrava(): Promise<boolean> {
     try {
-      // Em produção, usar Strava OAuth
       const integration: ThirdPartyIntegration = {
         id: 'strava',
         name: 'Strava',
@@ -76,7 +50,6 @@ class IntegrationService {
    */
   async connectSpotify(): Promise<boolean> {
     try {
-      // Em produção, usar Spotify OAuth
       const integration: ThirdPartyIntegration = {
         id: 'spotify',
         name: 'Spotify',
@@ -107,9 +80,6 @@ class IntegrationService {
       let data: IntegrationData = {};
 
       switch (integrationId) {
-        case 'myfitnesspal':
-          data = await this.syncMyFitnessPal();
-          break;
         case 'strava':
           data = await this.syncStrava();
           break;
@@ -126,21 +96,7 @@ class IntegrationService {
     }
   }
 
-  /**
-   * Sincroniza MyFitnessPal
-   */
-  private async syncMyFitnessPal(): Promise<IntegrationData> {
-    // Em produção, buscar dados reais da API
-    return {
-      calories: 0,
-    };
-  }
-
-  /**
-   * Sincroniza Strava
-   */
   private async syncStrava(): Promise<IntegrationData> {
-    // Em produção, buscar dados reais da API
     return {
       steps: 0,
       distance: 0,
@@ -148,26 +104,16 @@ class IntegrationService {
     };
   }
 
-  /**
-   * Sincroniza Spotify
-   */
   private async syncSpotify(): Promise<IntegrationData> {
-    // Em produção, buscar playlists reais da API
     return {
       playlists: [],
     };
   }
 
-  /**
-   * Obtém integrações conectadas
-   */
   getConnectedIntegrations(): ThirdPartyIntegration[] {
     return this.integrations.filter(i => i.connected);
   }
 
-  /**
-   * Desconecta integração
-   */
   async disconnect(integrationId: string): Promise<boolean> {
     const integration = this.integrations.find(i => i.id === integrationId);
     if (integration) {
@@ -179,6 +125,4 @@ class IntegrationService {
   }
 }
 
-// Instância singleton
 export const integrationService = new IntegrationService();
-

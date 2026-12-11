@@ -6,15 +6,12 @@
  */
 
 import { getSupabaseClient } from './supabaseService';
-import { 
+import {
   getUser,
   getWellnessPlan,
   getWeightHistory,
   getChatMessages,
-  getMealPlans,
-  getMealAnalyses,
-  getRecipes,
-  initDatabase
+  initDatabase,
 } from './databaseService';
 import { logger } from '../utils/logger';
 import { logAuditEvent } from './auditService';
@@ -127,84 +124,8 @@ export async function migrateAllDataToSupabase(
       result.errors.push(`Erro ao migrar wellness_plans: ${error.message}`);
     }
 
-    // 4. Migrar planos alimentares
-    try {
-      const user = await getUser();
-      if (user) {
-        const mealPlans = await getMealPlans(userId, 100); // Limite alto para migrar tudo
-        if (mealPlans && mealPlans.length > 0) {
-          for (const mealPlan of mealPlans) {
-            const { error } = await supabase
-              .from('meal_plans')
-              .insert({
-                user_id: userId,
-                plan_data: mealPlan as any,
-                gym_id: user.gymId || null,
-              });
-
-            if (error) {
-              result.errors.push(`Erro ao migrar meal_plan: ${error.message}`);
-            } else {
-              result.migrated.mealPlans++;
-            }
-          }
-        }
-      }
-    } catch (error: any) {
-      result.errors.push(`Erro ao migrar meal_plans: ${error.message}`);
-    }
-
-    // 5. Migrar análises de refeições
-    try {
-      const mealAnalyses = await getMealAnalyses();
-      if (mealAnalyses && mealAnalyses.length > 0) {
-        const user = await getUser();
-        for (const analysis of mealAnalyses) {
-          const { error } = await supabase
-            .from('meal_analyses')
-            .insert({
-              user_id: userId,
-              analysis_data: analysis.analysis as any,
-              image_data: analysis.imageData,
-              gym_id: user?.gymId || null,
-            });
-
-          if (error) {
-            result.errors.push(`Erro ao migrar meal_analysis: ${error.message}`);
-          } else {
-            result.migrated.mealAnalyses++;
-          }
-        }
-      }
-    } catch (error: any) {
-      result.errors.push(`Erro ao migrar meal_analyses: ${error.message}`);
-    }
-
-    // 6. Migrar receitas
-    try {
-      const recipes = await getRecipes();
-      if (recipes && recipes.length > 0) {
-        const user = await getUser();
-        for (const recipe of recipes) {
-          const { error } = await supabase
-            .from('recipes')
-            .insert({
-              user_id: userId,
-              recipe_data: recipe as any,
-              favorited: recipe.favorited,
-              gym_id: user?.gymId || null,
-            });
-
-          if (error) {
-            result.errors.push(`Erro ao migrar recipe: ${error.message}`);
-          } else {
-            result.migrated.recipes++;
-          }
-        }
-      }
-    } catch (error: any) {
-      result.errors.push(`Erro ao migrar recipes: ${error.message}`);
-    }
+    // FASE 033 — Migração nutricional desativada (domínio removido do produto).
+    // Dados legados permanecem no IndexedDB; não inserir em meal_plans / meal_analyses / recipes.
 
     // Marcar como sucesso se pelo menos uma migração funcionou
     result.success = Object.values(result.migrated).some(count => count > 0);
@@ -232,14 +153,8 @@ export async function clearIndexedDBAfterMigration(): Promise<void> {
   try {
     // Limpar cada object store
     const db = await initDatabase();
-    const stores = [
-      'weightHistory',
-      'chatMessages',
-      'wellnessPlans',
-      'mealPlans',
-      'mealAnalyses',
-      'recipes',
-    ];
+    // Não limpar stores nutricionais legadas (mealPlans, mealAnalyses, recipes).
+    const stores = ['weightHistory', 'chatMessages', 'wellnessPlans'];
 
     for (const storeName of stores) {
       const transaction = db.transaction([storeName], 'readwrite');

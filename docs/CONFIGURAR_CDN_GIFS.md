@@ -1,5 +1,7 @@
 # Configuração de CDN para GIFs
 
+> **Roadmap completo** (CDN + performance + openGym): [`MEDIA_GIFS_ESTRATEGIA.md`](./MEDIA_GIFS_ESTRATEGIA.md)
+
 ## Problema
 
 O Vercel tem limites de tamanho para arquivos estáticos:

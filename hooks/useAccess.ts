@@ -40,7 +40,6 @@ export function useAccess() {
         source: null,
         plan: null,
         features: {
-          photoAnalysis: false,
           workoutAnalysis: false,
           customWorkouts: false,
           textChat: false,

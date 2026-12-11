@@ -6,11 +6,13 @@
 import React from 'react';
 import { useSubscription } from '../hooks/useSubscription';
 import { useUser } from '../context/UserContext';
+import { isDeveloper as isPlatformDeveloperUser } from '../utils/developerUtils';
+import { usePlatformAuthorization } from '../hooks/usePlatformAuthorization';
 import { Button } from './ui/Button';
 import { redirectToSalesPage } from '../constants/salesPage';
 
 interface ProtectedFeatureProps {
-  feature: 'photoAnalysis' | 'workoutAnalysis' | 'customWorkouts' | 'textChat' | 'voiceChat';
+  feature: 'workoutAnalysis' | 'customWorkouts' | 'textChat' | 'voiceChat';
   children: React.ReactNode;
   fallback?: React.ReactNode;
   showUpgradePrompt?: boolean;
@@ -23,11 +25,14 @@ export function ProtectedFeature({
   showUpgradePrompt = true,
 }: ProtectedFeatureProps) {
   const { user } = useUser();
-  const { canAccess } = useSubscription();
-  
-  // Desenvolvedor sempre tem acesso
-  const isDeveloper = user?.username === 'dev123' || user?.username === 'dev' || user?.nome === 'Desenvolvedor';
-  if (isDeveloper) {
+  const platformAuth = usePlatformAuthorization();
+  const { canAccess, loading } = useSubscription();
+
+  if (platformAuth.loading || loading) {
+    return null;
+  }
+
+  if (platformAuth.platformKnown && isPlatformDeveloperUser(user)) {
     return <>{children}</>;
   }
 

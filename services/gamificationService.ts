@@ -12,14 +12,14 @@ export interface Achievement {
   name: string;
   description: string;
   icon: string;
-  category: 'workout' | 'nutrition' | 'progress' | 'social' | 'streak' | 'special';
+  category: 'workout' | 'progress' | 'social' | 'streak' | 'special';
   points: number;
   rarity: 'common' | 'rare' | 'epic' | 'legendary';
   requirement: AchievementRequirement;
 }
 
 export interface AchievementRequirement {
-  type: 'workout_count' | 'meal_count' | 'weight_loss' | 'streak_days' | 'points' | 'challenge_complete' | 'custom';
+  type: 'workout_count' | 'weight_loss' | 'streak_days' | 'points' | 'challenge_complete' | 'custom';
   target: number;
   current?: number;
   metadata?: Record<string, any>;
@@ -130,28 +130,28 @@ class GamificationService {
         requirement: { type: 'workout_count', target: 100 },
       },
       
-      // Conquistas de Nutrição
+      // Conquistas de consistência (treino)
       {
-        id: 'first-meal',
-        name: 'Primeira Refeição',
-        description: 'Registre sua primeira refeição',
-        icon: '🍽️',
-        category: 'nutrition',
+        id: 'first-session-log',
+        name: 'Primeira Sessão',
+        description: 'Registre sua primeira sessão de treino',
+        icon: '✅',
+        category: 'workout',
         points: 30,
         rarity: 'common',
-        requirement: { type: 'meal_count', target: 1 },
+        requirement: { type: 'workout_count', target: 1 },
       },
       {
-        id: 'meal-tracker',
-        name: 'Rastreador de Refeições',
-        description: 'Registre 30 refeições',
+        id: 'session-tracker',
+        name: 'Rastreador de Sessões',
+        description: 'Registre 30 sessões de treino',
         icon: '📊',
-        category: 'nutrition',
+        category: 'workout',
         points: 150,
         rarity: 'rare',
-        requirement: { type: 'meal_count', target: 30 },
+        requirement: { type: 'workout_count', target: 30 },
       },
-      
+
       // Conquistas de Progresso
       {
         id: 'first-weight-loss',
@@ -254,10 +254,10 @@ class GamificationService {
         completed: false,
       },
       {
-        id: 'daily-meal',
-        title: 'Registre Refeições',
-        description: 'Registre pelo menos 3 refeições hoje',
-        type: 'meal',
+        id: 'daily-mobility',
+        title: 'Mobilidade',
+        description: 'Faça 10 minutos de alongamento ou mobilidade hoje',
+        type: 'workout',
         xpReward: 30,
         pointsReward: 15,
         completed: false,
@@ -337,7 +337,6 @@ class GamificationService {
    */
   async checkAchievements(user: User, userData: {
     workoutCount?: number;
-    mealCount?: number;
     weightLoss?: number;
     streak?: number;
     points?: number;
@@ -358,10 +357,6 @@ class GamificationService {
       switch (achievement.requirement.type) {
         case 'workout_count':
           progress = userData.workoutCount || 0;
-          completed = progress >= achievement.requirement.target;
-          break;
-        case 'meal_count':
-          progress = userData.mealCount || 0;
           completed = progress >= achievement.requirement.target;
           break;
         case 'weight_loss':

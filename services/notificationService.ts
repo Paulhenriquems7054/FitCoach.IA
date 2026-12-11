@@ -8,7 +8,8 @@ import { getAppSetting, saveAppSetting } from './databaseService';
 
 export interface NotificationPreferences {
   workoutReminders: boolean;
-  mealReminders: boolean;
+  /** Legado — preferências antigas; não há UI nem agendamento ativo */
+  mealReminders?: boolean;
   progressReminders: boolean;
   weeklyCheckin: boolean;
   challengeNotifications: boolean;
@@ -203,7 +204,7 @@ class NotificationService {
     // Preferências padrão
     this.preferences = {
       workoutReminders: true,
-      mealReminders: true,
+      mealReminders: false,
       progressReminders: true,
       weeklyCheckin: true,
       challengeNotifications: true,
@@ -248,21 +249,6 @@ class NotificationService {
       body: 'Não esqueça de fazer seu treino de hoje!',
       scheduledTime: time,
       type: 'workout',
-    });
-  }
-
-  /**
-   * Agenda lembretes de refeição
-   */
-  scheduleMealReminder(time: Date, mealName: string): string {
-    const id = `meal-${Date.now()}`;
-    return this.scheduleNotification({
-      id,
-      title: '🍽️ Hora da Refeição!',
-      body: `Não esqueça de fazer sua ${mealName}!`,
-      scheduledTime: time,
-      type: 'meal',
-      data: { mealName },
     });
   }
 

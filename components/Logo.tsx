@@ -8,7 +8,7 @@ interface LogoProps {
 }
 
 /**
- * Componente de Logo do Academia.IA
+ * Componente de Logo do FitCoach.IA (com override de academia via branding)
  * Utiliza imagem estática como logo principal ou logo da academia se disponível
  */
 export const Logo: React.FC<LogoProps> = ({ 

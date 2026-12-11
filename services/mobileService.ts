@@ -7,7 +7,7 @@ import { logger } from '../utils/logger';
 
 export interface MobileWidget {
   id: string;
-  type: 'progress' | 'workout' | 'nutrition' | 'stats';
+  type: 'progress' | 'workout' | 'stats' | 'achievements'; // nutrition: removido — widgets legados ignorados no cliente
   config: Record<string, any>;
 }
 

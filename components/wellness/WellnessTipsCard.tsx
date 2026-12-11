@@ -8,7 +8,7 @@ interface WellnessTipsCardProps {
 
 /**
  * Componente para exibir dicas inteligentes geradas pela IA
- * Inclui hidratação, horário de treino, descanso, sono e nutrição
+ * Inclui hidratação, horário de treino, descanso, sono e recuperação
  */
 export const WellnessTipsCard: React.FC<WellnessTipsCardProps> = ({ tips }) => {
     const tipSections = [
@@ -16,7 +16,12 @@ export const WellnessTipsCard: React.FC<WellnessTipsCardProps> = ({ tips }) => {
         { key: 'horario_treino', icon: '⏰', label: 'Horário Ideal de Treino', value: tips.horario_treino },
         { key: 'descanso', icon: '😴', label: 'Descanso', value: tips.descanso },
         { key: 'sono', icon: '🌙', label: 'Sono', value: tips.sono },
-        { key: 'nutricao', icon: '🥗', label: 'Nutrição', value: tips.nutricao },
+        {
+            key: 'recuperacao',
+            icon: '🔄',
+            label: 'Recuperação',
+            value: tips.recuperacao ?? tips.nutricao,
+        },
     ].filter(section => section.value); // Filtrar apenas seções com valor
 
     if (tipSections.length === 0) {

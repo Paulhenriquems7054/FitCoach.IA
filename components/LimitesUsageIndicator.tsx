@@ -5,6 +5,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useUser } from '../context/UserContext';
+import { useActiveCompany } from '../context/ActiveCompanyContext';
 import { obterInfoUsoAluno } from '../services/novoAiAccessService';
 import { logger } from '../utils/logger';
 import { RecargaModal } from './RecargaModal';
@@ -17,6 +18,7 @@ interface LimitesUsageIndicatorProps {
 
 export function LimitesUsageIndicator({ onRecarregarVoz }: LimitesUsageIndicatorProps) {
   const { user } = useUser();
+  const { activeCompanyId, isAuthorizedStudentAt } = useActiveCompany();
   const [infoUso, setInfoUso] = useState<{
     texto: { usado: number; limite: number; restante: number };
     imagem: { usado: number; limite: number; restante: number };
@@ -34,7 +36,11 @@ export function LimitesUsageIndicator({ onRecarregarVoz }: LimitesUsageIndicator
       }
 
       try {
-        const info = await obterInfoUsoAluno(user.id as string);
+        const companyId =
+          activeCompanyId && isAuthorizedStudentAt(activeCompanyId)
+            ? activeCompanyId
+            : undefined;
+        const info = await obterInfoUsoAluno(user.id as string, companyId);
         setInfoUso(info);
       } catch (error) {
         logger.error('Erro ao buscar info de uso', 'LimitesUsageIndicator', error);
@@ -48,7 +54,7 @@ export function LimitesUsageIndicator({ onRecarregarVoz }: LimitesUsageIndicator
     // Atualizar a cada 30 segundos
     const interval = setInterval(fetchInfoUso, 30000);
     return () => clearInterval(interval);
-  }, [user?.id]);
+  }, [user?.id, activeCompanyId, isAuthorizedStudentAt]);
 
   if (loading || !infoUso) {
     return (
@@ -241,7 +247,11 @@ export function LimitesUsageIndicator({ onRecarregarVoz }: LimitesUsageIndicator
           // Atualizar info de uso após recarga criada
           setTimeout(() => {
             if (user?.id) {
-              obterInfoUsoAluno(user.id as string).then(setInfoUso).catch(err => {
+              const companyId =
+                activeCompanyId && isAuthorizedStudentAt(activeCompanyId)
+                  ? activeCompanyId
+                  : undefined;
+              obterInfoUsoAluno(user.id as string, companyId).then(setInfoUso).catch(err => {
                 logger.warn('Erro ao atualizar info de uso após recarga', 'LimitesUsageIndicator', err);
               });
             }

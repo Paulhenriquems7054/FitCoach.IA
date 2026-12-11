@@ -51,6 +51,23 @@ export interface CompanyLicense {
   updatedAt: string;
 }
 
+/** Item retornado pela RPC list_companies_for_platform_super_admin */
+export interface PlatformCompanyListItem {
+  id: string;
+  name: string;
+  email: string;
+  planType: string;
+  planName: string;
+  maxLicenses: number;
+  status: string;
+  paymentStatus: string;
+  joinCode: string | null;
+  masterCode: string | null;
+  ownerId: string | null;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
 export interface CompanySummary {
   id: string;
   name: string;
@@ -200,7 +217,7 @@ export async function getCompanyByUserId(
   try {
     const supabase = getSupabaseClient();
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('companies')
       .select('*')
       .eq('owner_id', userId)
@@ -208,6 +225,29 @@ export async function getCompanyByUserId(
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
+
+    if (!data) {
+      const { data: membership } = await supabase
+        .from('company_memberships')
+        .select('company_id')
+        .eq('user_id', userId)
+        .eq('role', 'owner')
+        .eq('status', 'active')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (membership?.company_id) {
+        const owned = await supabase
+          .from('companies')
+          .select('*')
+          .eq('id', membership.company_id)
+          .eq('status', 'active')
+          .maybeSingle();
+        data = owned.data;
+        error = owned.error;
+      }
+    }
 
     if (error || !data) {
       return { success: false, error: 'Empresa não encontrada' };
@@ -221,6 +261,63 @@ export async function getCompanyByUserId(
     const errorMessage = error instanceof Error ? error.message : 'Erro desconhecido';
     logger.error('Erro ao buscar empresa por userId', 'companyService', error);
     return { success: false, error: errorMessage };
+  }
+}
+
+/**
+ * Lista academias B2B para Super Admin (RPC 036 — não depende de RLS em companies).
+ */
+export async function listCompaniesForPlatformSuperAdmin(): Promise<{
+  ok: boolean;
+  companies: PlatformCompanyListItem[];
+  error?: string;
+}> {
+  try {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('list_companies_for_platform_super_admin');
+
+    if (error) {
+      logger.error('list_companies_for_platform_super_admin', 'companyService', error);
+      const code = (error as { code?: string }).code;
+      const msg = error.message ?? '';
+      if (
+        code === 'PGRST202' ||
+        msg.includes('list_companies_for_platform_super_admin') ||
+        msg.includes('Could not find the function')
+      ) {
+        return { ok: false, companies: [], error: 'rpc_not_deployed' };
+      }
+      return { ok: false, companies: [], error: 'rpc_failed' };
+    }
+
+    if (!data?.ok) {
+      return { ok: false, companies: [], error: (data?.error as string) ?? 'unauthorized' };
+    }
+
+    const raw = (data.companies as unknown[]) ?? [];
+    const companies = raw.map((row) => {
+      const r = row as Record<string, unknown>;
+      return {
+        id: String(r.id),
+        name: String(r.name ?? ''),
+        email: String(r.email ?? ''),
+        planType: String(r.plan_type ?? ''),
+        planName: String(r.plan_name ?? ''),
+        maxLicenses: Number(r.max_licenses ?? 0),
+        status: String(r.status ?? ''),
+        paymentStatus: String(r.payment_status ?? ''),
+        joinCode: r.join_code != null ? String(r.join_code) : null,
+        masterCode: r.master_code != null ? String(r.master_code) : null,
+        ownerId: r.owner_id != null ? String(r.owner_id) : null,
+        expiresAt: r.expires_at != null ? String(r.expires_at) : null,
+        createdAt: String(r.created_at ?? ''),
+      } satisfies PlatformCompanyListItem;
+    });
+
+    return { ok: true, companies };
+  } catch (e) {
+    logger.error('listCompaniesForPlatformSuperAdmin', 'companyService', e);
+    return { ok: false, companies: [], error: 'rpc_failed' };
   }
 }
 
@@ -249,116 +346,21 @@ export async function getAllCompanies(): Promise<CompanySummary[]> {
 }
 
 /**
- * Adiciona uma licença (vincula aluno à empresa)
+ * @deprecated Adesão de aluno somente via RPC redeem_company_join_code (migration 022/023).
  */
-export async function addCompanyLicense(data: {
+export async function addCompanyLicense(_data: {
   companyId: string;
   userId: string;
   subscriptionId: string;
   activatedBy?: string;
   notes?: string;
 }): Promise<{ success: boolean; license?: CompanyLicense; error?: string }> {
-  try {
-    const supabase = getSupabaseClient();
-
-    // 1. Verificar se empresa existe e tem licenças disponíveis
-    const { data: company, error: companyError } = await supabase
-      .from('companies')
-      .select('id, max_licenses, status')
-      .eq('id', data.companyId)
-      .single();
-
-    if (companyError || !company) {
-      return { success: false, error: 'Empresa não encontrada' };
-    }
-
-    if (company.status !== 'active') {
-      return { success: false, error: 'Empresa não está ativa' };
-    }
-
-    // 2. Contar licenças ativas
-    const { count, error: countError } = await supabase
-      .from('company_licenses')
-      .select('*', { count: 'exact', head: true })
-      .eq('company_id', data.companyId)
-      .eq('status', 'active');
-
-    if (countError) {
-      logger.error('Erro ao contar licenças', 'companyService', countError);
-      return { success: false, error: 'Erro ao verificar licenças disponíveis' };
-    }
-
-    if ((count || 0) >= company.max_licenses) {
-      return {
-        success: false,
-        error: `Todas as ${company.max_licenses} licenças já foram utilizadas. A academia precisa fazer upgrade.`,
-      };
-    }
-
-    // 3. Verificar se usuário já tem licença nesta empresa
-    const { data: existingLicense } = await supabase
-      .from('company_licenses')
-      .select('id')
-      .eq('company_id', data.companyId)
-      .eq('user_id', data.userId)
-      .maybeSingle();
-
-    if (existingLicense) {
-      // Reativar licença existente se estiver revogada
-      const { data: updated, error: updateError } = await supabase
-        .from('company_licenses')
-        .update({
-          status: 'active',
-          activated_at: new Date().toISOString(),
-          revoked_at: null,
-          subscription_id: data.subscriptionId,
-          activated_by: data.activatedBy,
-          notes: data.notes,
-        })
-        .eq('id', existingLicense.id)
-        .select()
-        .single();
-
-      if (updateError || !updated) {
-        return { success: false, error: 'Erro ao reativar licença' };
-      }
-
-      return {
-        success: true,
-        license: mapLicenseFromDb(updated),
-      };
-    }
-
-    // 4. Criar nova licença
-    const { data: license, error: createError } = await supabase
-      .from('company_licenses')
-      .insert({
-        company_id: data.companyId,
-        user_id: data.userId,
-        subscription_id: data.subscriptionId,
-        status: 'active',
-        activated_by: data.activatedBy,
-        notes: data.notes,
-      })
-      .select()
-      .single();
-
-    if (createError || !license) {
-      logger.error('Erro ao criar licença', 'companyService', createError);
-      return { success: false, error: 'Erro ao criar licença' };
-    }
-
-    logger.info(`Licença criada: usuário ${data.userId} → empresa ${data.companyId}`, 'companyService');
-
-    return {
-      success: true,
-      license: mapLicenseFromDb(license),
-    };
-  } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : 'Erro desconhecido';
-    logger.error('Erro ao adicionar licença', 'companyService', error);
-    return { success: false, error: errorMessage };
-  }
+  void _data;
+  return {
+    success: false,
+    error:
+      'Vinculação de alunos descontinuada neste caminho. Use o código compartilhado em #/academy-join após login.',
+  };
 }
 
 /**

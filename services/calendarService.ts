@@ -189,7 +189,7 @@ class CalendarService {
   private getTypeColor(type: Appointment['type']): string {
     switch (type) {
       case 'workout': return '#10b981'; // verde
-      case 'nutrition': return '#f59e0b'; // amarelo
+      case 'nutrition': return '#f59e0b'; // legado: agendamentos antigos de nutrição
       case 'consultation': return '#3b82f6'; // azul
       default: return '#6b7280'; // cinza
     }

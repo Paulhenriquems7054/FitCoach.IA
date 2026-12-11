@@ -83,7 +83,14 @@ export async function getNovoAiAccessStatus(
     }
 
     // Verificar limite antes do uso
-    const verificacao = await verificarLimiteAntesUso(user.id as string, tipoUso, 1);
+    const { resolveValidatedStudentCompanyId } = await import('./consumptionCompanyContext');
+    const companyId = await resolveValidatedStudentCompanyId(null);
+    const verificacao = await verificarLimiteAntesUso(
+      user.id as string,
+      tipoUso,
+      1,
+      companyId,
+    );
 
     if (verificacao.podeUsar) {
       // Determinar motivo do acesso
@@ -172,7 +179,8 @@ export async function deveAtivarModoDemo(user: User): Promise<boolean> {
   }
 
   // Verificar se está vinculado a academia
-  const pertenceAcademia = await alunoPertenceAcademiaAtiva(user.id as string);
+  const { alunoPertenceAlgumaAcademiaAtiva } = await import('./academiaLimitsService');
+  const pertenceAcademia = await alunoPertenceAlgumaAcademiaAtiva(user.id as string);
   if (pertenceAcademia) {
     return false; // Já está vinculado, não precisa de demo
   }
@@ -192,7 +200,10 @@ export async function deveAtivarModoDemo(user: User): Promise<boolean> {
 /**
  * Obtém informações de uso do aluno para exibição no frontend
  */
-export async function obterInfoUsoAluno(userId: string): Promise<{
+export async function obterInfoUsoAluno(
+  userId: string,
+  companyId?: string,
+): Promise<{
   texto: { usado: number; limite: number; restante: number };
   imagem: { usado: number; limite: number; restante: number };
   voz: { usado: number; limite: number; saldoExtra: number; restante: number };
@@ -204,7 +215,25 @@ export async function obterInfoUsoAluno(userId: string): Promise<{
       return null;
     }
 
-    const limites = await obterLimitesAcademia(userId);
+    const { resolveValidatedStudentCompanyId } = await import('./consumptionCompanyContext');
+    const resolvedCompanyId =
+      companyId ?? (await resolveValidatedStudentCompanyId(null));
+
+    const limites = resolvedCompanyId
+      ? await obterLimitesAcademia(userId, resolvedCompanyId)
+      : null;
+
+    let usoTexto = uso.usoTexto;
+    let usoImagem = uso.usoImagem;
+    let usoVoz = uso.usoVozMinutos;
+    if (resolvedCompanyId) {
+      const textoCheck = await verificarLimiteAntesUso(userId, 'texto', 1, resolvedCompanyId);
+      const imgCheck = await verificarLimiteAntesUso(userId, 'imagem', 1, resolvedCompanyId);
+      const vozCheck = await verificarLimiteAntesUso(userId, 'voz', 1, resolvedCompanyId);
+      usoTexto = textoCheck.usadoAtual;
+      usoImagem = imgCheck.usadoAtual;
+      usoVoz = vozCheck.usadoAtual;
+    }
 
     // Se não tem limites (não vinculado), usar valores padrão
     const limiteTexto = limites?.limiteTexto || 0;
@@ -213,20 +242,20 @@ export async function obterInfoUsoAluno(userId: string): Promise<{
 
     return {
       texto: {
-        usado: uso.usoTexto,
+        usado: usoTexto,
         limite: limiteTexto,
-        restante: Math.max(0, limiteTexto - uso.usoTexto)
+        restante: Math.max(0, limiteTexto - usoTexto)
       },
       imagem: {
-        usado: uso.usoImagem,
+        usado: usoImagem,
         limite: limiteImagem,
-        restante: Math.max(0, limiteImagem - uso.usoImagem)
+        restante: Math.max(0, limiteImagem - usoImagem)
       },
       voz: {
-        usado: uso.usoVozMinutos,
+        usado: usoVoz,
         limite: limiteVoz,
         saldoExtra: uso.saldoVozExtra,
-        restante: Math.max(0, limiteVoz + uso.saldoVozExtra - uso.usoVozMinutos)
+        restante: Math.max(0, limiteVoz + uso.saldoVozExtra - usoVoz)
       },
       ...(uso.modoDemo && {
         modoDemo: {
@@ -248,7 +277,8 @@ export async function obterInfoUsoAluno(userId: string): Promise<{
 export async function consumirUsoAposChamada(
   userId: string,
   feature: 'chat' | 'voice' | 'vision' | 'plan',
-  quantidade: number = 1
+  quantidade: number = 1,
+  companyId?: string | null,
 ): Promise<{ success: boolean; error?: string }> {
   try {
     // Mapear feature para tipo de uso
@@ -271,7 +301,12 @@ export async function consumirUsoAposChamada(
 
     // Importar e usar serviço de limites
     const { consumirUso } = await import('./academiaLimitsService');
-    return await consumirUso(userId, tipoUso, quantidade);
+    const { resolveValidatedStudentCompanyId } = await import('./consumptionCompanyContext');
+    const resolved =
+      companyId !== undefined && companyId !== null
+        ? companyId
+        : await resolveValidatedStudentCompanyId(null);
+    return await consumirUso(userId, tipoUso, quantidade, resolved);
   } catch (error) {
     logger.error('Erro ao consumir uso', 'novoAiAccessService', error);
     return { success: false, error: 'Erro ao consumir uso' };

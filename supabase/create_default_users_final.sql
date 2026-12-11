@@ -12,7 +12,10 @@
 --      - Email: admin123@fitcoach.ia, Senha: admin123, Auto Confirm: ✓
 -- 
 -- PASSO 2: Execute este script SQL para criar os perfis
+-- Se UPDATE falhar com 42703, aplique antes: migrations/032_users_billing_trigger_schema_safe.sql
 -- =====================================================
+
+ALTER TABLE public.users DISABLE TRIGGER trg_protect_users_billing_columns;
 
 DO $$
 DECLARE
@@ -108,8 +111,8 @@ BEGIN
             0,
             ARRAY[]::text[],
             false,
-            'professional',
-            'admin',
+            'developer',
+            'student',
             NULL,
             false,
             'monthly',
@@ -136,6 +139,7 @@ BEGIN
         ON CONFLICT (id) DO UPDATE SET
             nome = EXCLUDED.nome,
             username = EXCLUDED.username,
+            role = EXCLUDED.role,
             gym_role = EXCLUDED.gym_role,
             plan_type = EXCLUDED.plan_type,
             subscription_status = EXCLUDED.subscription_status,
@@ -143,8 +147,15 @@ BEGIN
             security_settings = EXCLUDED.security_settings,
             voice_daily_limit_seconds = EXCLUDED.voice_daily_limit_seconds,
             updated_at = NOW();
+
+        UPDATE public.platform_admin_roles
+        SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
+        WHERE user_id = dev_user_id AND role = 'platform_developer' AND status = 'active';
+
+        INSERT INTO public.platform_admin_roles (user_id, role, status)
+        VALUES (dev_user_id, 'platform_developer', 'active');
         
-        RAISE NOTICE '✓ Perfil do Desenvolvedor criado/atualizado';
+        RAISE NOTICE '✓ Perfil do Desenvolvedor + platform_developer';
     END IF;
     
     -- =====================================================
@@ -194,8 +205,8 @@ BEGIN
             0,
             ARRAY[]::text[],
             false,
-            'professional',
-            'admin',
+            'user',
+            'student',
             NULL,
             false,
             'monthly',
@@ -222,6 +233,7 @@ BEGIN
         ON CONFLICT (id) DO UPDATE SET
             nome = EXCLUDED.nome,
             username = EXCLUDED.username,
+            role = EXCLUDED.role,
             gym_role = EXCLUDED.gym_role,
             plan_type = EXCLUDED.plan_type,
             subscription_status = EXCLUDED.subscription_status,
@@ -229,14 +241,23 @@ BEGIN
             security_settings = EXCLUDED.security_settings,
             voice_daily_limit_seconds = EXCLUDED.voice_daily_limit_seconds,
             updated_at = NOW();
+
+        UPDATE public.platform_admin_roles
+        SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
+        WHERE user_id = admin_user_id AND role = 'platform_super_admin' AND status = 'active';
+
+        INSERT INTO public.platform_admin_roles (user_id, role, status)
+        VALUES (admin_user_id, 'platform_super_admin', 'active');
         
-        RAISE NOTICE '✓ Perfil do Administrador criado/atualizado';
+        RAISE NOTICE '✓ Perfil Super Admin (admin123) + platform_super_admin — não é admin de academia';
     END IF;
     
     RAISE NOTICE '========================================';
     RAISE NOTICE 'Processo concluído!';
     RAISE NOTICE '========================================';
 END $$;
+
+ALTER TABLE public.users ENABLE TRIGGER trg_protect_users_billing_columns;
 
 -- =====================================================
 -- VERIFICAÇÃO: Consultar os usuários criados

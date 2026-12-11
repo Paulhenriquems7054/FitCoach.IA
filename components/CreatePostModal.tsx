@@ -112,7 +112,6 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
               <option value="motivation">Motivação</option>
               <option value="progress">Progresso</option>
               <option value="workout">Treino</option>
-              <option value="meal">Refeição</option>
               <option value="achievement">Conquista</option>
               <option value="question">Pergunta</option>
             </select>

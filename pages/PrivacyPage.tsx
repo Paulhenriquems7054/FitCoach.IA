@@ -193,8 +193,8 @@ const PrivacyPage: React.FC = () => {
                 `Todos os seus dados serão deletados permanentemente:\n` +
                 `- Perfil e dados pessoais\n` +
                 `- Histórico de treinos\n` +
-                `- Planos alimentares\n` +
-                `- Conversas e análises\n` +
+                `- Planos de treino e bem-estar\n` +
+                `- Conversas com o assistente\n` +
                 `- Assinaturas e pagamentos\n\n` +
                 `Digite "${confirmText}" para confirmar:`
             );
@@ -324,8 +324,6 @@ const PrivacyPage: React.FC = () => {
                                 {Object.entries(permissions).map(([key, value]) => {
                                     const permissionInfo = {
                                         allowWeightHistory: { title: 'Histórico de Peso', desc: 'Permite que o app armazene seu histórico de peso para análise de progresso' },
-                                        allowMealPlans: { title: 'Planos Alimentares', desc: 'Permite que o app salve seus planos alimentares gerados' },
-                                        allowPhotoAnalysis: { title: 'Análises de Fotos', desc: 'Permite que o app analise e armazene fotos de refeições para análise nutricional' },
                                         allowWorkoutData: { title: 'Dados de Treino', desc: 'Permite que o app salve seus planos de treino e progresso' },
                                         allowChatHistory: { title: 'Histórico de Chat', desc: 'Permite que o app salve o histórico de conversas com o assistente de IA' },
                                     }[key] || { title: key, desc: '' };
@@ -369,7 +367,7 @@ const PrivacyPage: React.FC = () => {
                                     </p>
                                     <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-3 mb-4">
                                         <p className="text-xs text-blue-800 dark:text-blue-300">
-                                            <strong>O que será exportado:</strong> Perfil, histórico de peso, planos alimentares, planos de treino, análises de fotos, conversas com IA e configurações.
+                                            <strong>O que será exportado:</strong> Perfil, histórico de peso, planos de treino e bem-estar, conversas com o assistente de IA e configurações.
                                         </p>
                                     </div>
                                     <Button

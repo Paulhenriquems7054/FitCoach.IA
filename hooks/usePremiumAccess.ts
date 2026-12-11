@@ -2,6 +2,8 @@ import { useUser } from '../context/UserContext';
 import { useEffect, useState } from 'react';
 import { getActiveSubscription } from '../services/supabaseService';
 import { logger } from '../utils/logger';
+import { isDeveloper as isPlatformDeveloperUser } from '../utils/developerUtils';
+import { usePlatformAuthorization } from './usePlatformAuthorization';
 
 interface PremiumCheckResult {
   allowed: boolean;
@@ -32,20 +34,14 @@ const isPremiumPlan = (planType?: string): boolean => {
   return premiumPlans.includes(planType);
 };
 
-/**
- * Verifica se o usuário é desenvolvedor
- */
-const isDeveloper = (user: { username?: string; nome?: string } | null | undefined): boolean => {
-  if (!user) return false;
-  return user.username === 'dev123' || user.username === 'dev' || user.nome === 'Desenvolvedor' || user.username === 'Desenvolvedor';
-};
-
 export const usePremiumAccess = () => {
   const { user } = useUser();
+  const platformAuth = usePlatformAuthorization();
   const [hasActiveSubscription, setHasActiveSubscription] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  
-  const userIsDeveloper = isDeveloper(user);
+
+  const userIsDeveloper =
+    platformAuth.platformKnown && isPlatformDeveloperUser(user ?? null);
 
   useEffect(() => {
     const checkSubscription = async () => {
@@ -53,7 +49,11 @@ export const usePremiumAccess = () => {
         setIsLoading(false);
         return;
       }
-      
+
+      if (platformAuth.loading) {
+        return;
+      }
+
       // Desenvolvedor sempre tem acesso, não precisa verificar assinatura
       if (userIsDeveloper) {
         setHasActiveSubscription(true);
@@ -73,7 +73,14 @@ export const usePremiumAccess = () => {
     };
     
     checkSubscription();
-  }, [user?.username, user?.planType, user?.subscriptionStatus, userIsDeveloper]);
+  }, [
+    user?.username,
+    user?.planType,
+    user?.subscriptionStatus,
+    userIsDeveloper,
+    platformAuth.loading,
+    platformAuth.platformKnown,
+  ]);
 
   // Verifica se é Premium baseado no planType OU assinatura ativa OU desenvolvedor
   const isPremium = userIsDeveloper ||
@@ -109,22 +116,6 @@ export const usePremiumAccess = () => {
   };
   
   /**
-   * Verifica se o usuário pode analisar fotos
-   * Desenvolvedor/Premium: ilimitado | Free: limitado
-   */
-  const canAnalyzePhoto = (photosAnalyzedToday: number = 0): boolean => {
-    // Desenvolvedor tem acesso ilimitado
-    if (userIsDeveloper) {
-      return true;
-    }
-    if (isPremium) {
-      return true; // Ilimitado para Premium
-    }
-    // Free: máximo 10 análises por dia (pode ser ajustado)
-    return photosAnalyzedToday < 10;
-  };
-  
-  /**
    * Retorna a mensagem de limite atingido
    */
   const getLimitMessage = (feature: string, limit: string): string => {
@@ -134,7 +125,6 @@ export const usePremiumAccess = () => {
     
     const messages: Record<string, string> = {
       reports: `Limite de ${limit} relatórios atingido. Faça upgrade para Premium e tenha acesso ilimitado.`,
-      photos: `Limite de ${limit} análises por dia atingido. Faça upgrade para Premium e tenha acesso ilimitado.`,
     };
     
     return messages[feature] || `Limite atingido. Faça upgrade para Premium.`;
@@ -146,7 +136,6 @@ export const usePremiumAccess = () => {
     hasActiveSubscription,
     requirePremium, 
     canGenerateReport,
-    canAnalyzePhoto,
     getLimitMessage
   };
 };

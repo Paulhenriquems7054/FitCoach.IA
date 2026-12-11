@@ -152,7 +152,28 @@ export async function validateUserAccess(
       };
     }
 
-    // 3. Se for aluno de academia, validar academia
+    // 3. Vínculos multiacademia (licenças ativas) — não depender só de gym_id
+    const { getUserCompanyLinks, listActiveStudentCompanies } = await import(
+      './userCompanyLinksService'
+    );
+    const { ok: linksOk, links } = await getUserCompanyLinks();
+    if (linksOk && links.length > 0) {
+      const studentCompanies = listActiveStudentCompanies(links);
+      if (studentCompanies.length > 0) {
+        for (const companyId of studentCompanies) {
+          const gymResult = await validateGymSubscription(companyId);
+          if (gymResult.hasAccess) {
+            return gymResult;
+          }
+        }
+        return {
+          hasAccess: false,
+          reason: 'Nenhuma academia vinculada com assinatura ativa',
+        };
+      }
+    }
+
+    // 3b. Legado: gym_id singular quando não há licenças na RPC
     if (user.gym_id) {
       return await validateGymSubscription(user.gym_id);
     }
@@ -193,6 +214,46 @@ export async function validateUserAccess(
  * Middleware para usar em Edge Functions ou API routes
  * Lança erro se acesso for negado
  */
+/**
+ * Valida assinatura da academia e vínculo do usuário autenticado com o tenant.
+ */
+export async function validateGymSubscriptionForCurrentUser(
+  gymId: string,
+): Promise<SubscriptionValidationResult> {
+  const base = await validateGymSubscription(gymId);
+  if (!base.hasAccess) {
+    return base;
+  }
+
+  const supabase = getSupabaseClient();
+  const { data: authData } = await supabase.auth.getUser();
+  if (!authData?.user) {
+    return { hasAccess: false, reason: 'Não autenticado' };
+  }
+
+  const { getPlatformAuthorizationContext, isCompanyAdminFromContext } =
+    await import('./platformAuthorizationService');
+  const ctx = await getPlatformAuthorizationContext();
+  if (ctx.isPlatformSuperAdmin || isCompanyAdminFromContext(ctx, gymId)) {
+    return base;
+  }
+
+  const { getUserCompanyLinks, userHasCompanyAccess, canAccessCompanyAsStaff } =
+    await import('./userCompanyLinksService');
+  const { ok, links } = await getUserCompanyLinks();
+  if (!ok) {
+    return { hasAccess: false, reason: 'Não foi possível validar vínculo com a academia' };
+  }
+
+  const linked =
+    userHasCompanyAccess(links, gymId) || canAccessCompanyAsStaff(links, gymId);
+  if (!linked) {
+    return { hasAccess: false, reason: 'Sem vínculo ativo com esta academia' };
+  }
+
+  return base;
+}
+
 export async function requireActiveSubscription(
   gymId?: string,
   userId?: string
@@ -200,7 +261,7 @@ export async function requireActiveSubscription(
   let result: SubscriptionValidationResult;
 
   if (gymId) {
-    result = await validateGymSubscription(gymId);
+    result = await validateGymSubscriptionForCurrentUser(gymId);
   } else if (userId) {
     result = await validateUserAccess(userId);
   } else {

@@ -1,13 +1,19 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  isCaktoPaidEvent,
+  resolveCaktoIdempotencyKey,
+  resolveCaktoTransactionId,
+  validateCaktoB2CAmount,
+} from "../_shared/cakto_webhook_billing.ts";
+import { timingSafeEqualString } from "../_shared/secret_compare.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
-// Segredo para validar o webhook da Cakto
+// Segredo compartilhado (header x-webhook-secret) — conforme configuração documentada no projeto.
+// Não há documentação pública de HMAC no repositório; não inventar outro algoritmo aqui.
 const CAKTO_WEBHOOK_SECRET = Deno.env.get("CAKTO_WEBHOOK_SECRET");
-// Flag opcional para pular autenticação durante testes
-const SKIP_CAKTO_WEBHOOK_AUTH = Deno.env.get("SKIP_CAKTO_WEBHOOK_AUTH") === "true";
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false },
@@ -19,27 +25,33 @@ serve(async (req: Request) => {
       return new Response("Method not allowed", { status: 405 });
     }
 
-    // 1) Autenticação do webhook (pode ser pulada em teste)
-    if (!SKIP_CAKTO_WEBHOOK_AUTH && CAKTO_WEBHOOK_SECRET) {
-      const headerSecret = req.headers.get("x-webhook-secret");
-      if (headerSecret !== CAKTO_WEBHOOK_SECRET) {
-        console.error("Webhook não autorizado: segredo inválido");
-        return new Response("Unauthorized", { status: 401 });
-      }
+  if (!CAKTO_WEBHOOK_SECRET) {
+    console.error("CAKTO_WEBHOOK_SECRET não configurado");
+    return new Response("Webhook not configured", { status: 503 });
+  }
+
+  const headerSecret = req.headers.get("x-webhook-secret") ?? "";
+  if (!timingSafeEqualString(headerSecret, CAKTO_WEBHOOK_SECRET)) {
+    console.error("Webhook Cakto não autorizado");
+    return new Response("Unauthorized", { status: 401 });
+  }
+
+    const rawText = await req.text();
+    let body: Record<string, unknown>;
+    try {
+      body = JSON.parse(rawText);
+    } catch {
+      return new Response("Invalid JSON", { status: 400 });
     }
+    const eventTypeForLogEarly: string = (body?.event || body?.type || "unknown") as string;
+    console.log("Webhook Cakto recebido", { event: eventTypeForLogEarly });
 
-    // 2) Ler o JSON enviado pela Cakto
-    const body = await req.json();
-    console.log("Payload Cakto recebido:", body);
-    
-    // Log de auditoria
-    await logAuditEvent("webhook_received", {
-      eventType: body?.event || body?.type,
-      checkoutId: body?.data?.checkout_id || body?.data?.checkoutId,
-      transactionId: body?.data?.id || body?.data?.transaction_id,
-    });
+    let transactionId: string =
+      (body?.data as Record<string, unknown>)?.id?.toString() ||
+      (body?.data as Record<string, unknown>)?.transaction_id?.toString() ||
+      "";
+    const eventTypeForLog: string = (body?.event || body?.type || "unknown") as string;
 
-    // ⚠️ Estes campos você precisa ajustar depois com base no JSON REAL da Cakto
     const eventType: string = body?.event || body?.type || "";
     
     // Extrair checkout_id de várias fontes possíveis
@@ -65,8 +77,11 @@ serve(async (req: Request) => {
                    "";
     }
     
-    const transactionId: string = body?.data?.id || body?.data?.transaction_id || "";
-    const amountPaid: number = body?.data?.amount || body?.data?.baseAmount || 0;
+    transactionId = resolveCaktoTransactionId(body as Record<string, unknown>, transactionId);
+    const amountPaid: number =
+      Number((body?.data as Record<string, unknown>)?.amount) ||
+      Number((body?.data as Record<string, unknown>)?.baseAmount) ||
+      0;
     const customerEmail: string = 
       body?.data?.customer_email || 
       body?.data?.customer?.email || 
@@ -74,7 +89,7 @@ serve(async (req: Request) => {
       "";
 
     if (!checkoutId) {
-      console.error("checkout_id não encontrado no payload. Payload recebido:", JSON.stringify(body, null, 2));
+      console.error("checkout_id não encontrado no payload", { event: eventTypeForLog });
       return new Response("checkout_id ausente", { status: 400 });
     }
     
@@ -86,6 +101,56 @@ serve(async (req: Request) => {
     const cleanCheckoutId = checkoutId.includes('/') 
       ? checkoutId.split('/').pop()?.split('?')[0] 
       : checkoutId.split('?')[0];
+
+    const idempotencyKey = resolveCaktoIdempotencyKey(
+      body as Record<string, unknown>,
+      transactionId,
+      cleanCheckoutId
+    );
+
+    const logTxnId =
+      transactionId ||
+      (idempotencyKey.startsWith("txn:") ? idempotencyKey.slice(4) : null) ||
+      (idempotencyKey.startsWith("evt:") ? idempotencyKey.slice(4) : null);
+
+    const payloadForStorage = {
+      event: body.event ?? body.type,
+      data: {
+        id: (body.data as Record<string, unknown>)?.id,
+        transaction_id: (body.data as Record<string, unknown>)?.transaction_id,
+        checkout_id: cleanCheckoutId,
+        amount:
+          (body.data as Record<string, unknown>)?.amount ??
+          (body.data as Record<string, unknown>)?.baseAmount,
+      },
+    };
+
+    const willGrant = isCaktoPaidEvent(eventTypeForLog) && transactionId.length >= 2;
+
+    const { error: logInsertError } = await supabase.from("cakto_webhooks").insert({
+      event_type: eventTypeForLog,
+      cakto_transaction_id: logTxnId,
+      checkout_id: cleanCheckoutId || null,
+      payload: payloadForStorage,
+      processed: false,
+    });
+
+    if (logInsertError?.code === "23505") {
+      console.log("Evento Cakto duplicado (idempotência)", { transactionId: logTxnId ?? "n/a" });
+      return new Response("OK (duplicate)", { status: 200 });
+    }
+    if (logInsertError) {
+      console.error("Falha ao persistir cakto_webhooks", { code: logInsertError.code });
+      if (willGrant) {
+        return new Response("Event log failed", { status: 503 });
+      }
+    }
+
+    await logAuditEvent("webhook_received", {
+      eventType,
+      checkoutId: cleanCheckoutId,
+      transactionId: transactionId,
+    });
     
     // 4) Verificar se é evento de teste ANTES de buscar no banco
     if (cleanCheckoutId === "EXAMPLE" || cleanCheckoutId === "123") {
@@ -133,19 +198,25 @@ serve(async (req: Request) => {
       checkout_url_yearly: plan.checkout_url_yearly
     });
 
-    // 4) Filtrar só eventos de pagamento confirmado (ajustar depois conforme Cakto)
-    const isPaidEvent =
-      eventType === "payment.completed" ||
-      eventType === "payment.paid" ||
-      eventType === "subscription.created" ||
-      eventType === "subscription.payment_succeeded" ||
-      eventType === "purchase_approved" ||
-      eventType === "purchase.completed" ||
-      eventType === "checkout.completed";
+    const isPaidEvent = isCaktoPaidEvent(eventType);
 
     if (!isPaidEvent) {
       console.log("Evento não é de pagamento confirmado, ignorando:", eventType);
       return new Response("Evento ignorado", { status: 200 });
+    }
+
+    if (!transactionId || transactionId.length < 2) {
+      console.error("Pagamento confirmado sem transactionId estável — benefício não concedido", {
+        eventType,
+        checkoutId: cleanCheckoutId,
+        idempotencyKey,
+      });
+      await logAuditEvent("cakto_missing_transaction_id", {
+        eventType,
+        checkoutId: cleanCheckoutId,
+        customerEmail,
+      });
+      return new Response("OK (missing transaction id — no grant)", { status: 200 });
     }
 
     // 5) Processar por tipo de plano
@@ -338,7 +409,28 @@ async function handleAcademyPlan(args: {
       return;
     }
 
-    console.log(`✅ Empresa criada: ${company.id} com master_code: ${masterCode}`);
+    console.log(`✅ Empresa criada: ${company.id}`);
+
+    // 4.5 join_code compartilhado (migration 022 — requer RPC no banco)
+    let studentJoinCode: string | null = null;
+    const { data: joinCodeRpc, error: joinCodeErr } = await supabase.rpc(
+      "generate_company_join_code",
+    );
+    if (!joinCodeErr && joinCodeRpc) {
+      studentJoinCode = joinCodeRpc as string;
+      const { error: joinUpdateErr } = await supabase
+        .from("companies")
+        .update({ join_code: studentJoinCode })
+        .eq("id", company.id);
+      if (joinUpdateErr) {
+        console.warn("join_code não gravado (RPC 022 pendente no banco):", joinUpdateErr);
+        studentJoinCode = null;
+      } else {
+        console.log(`✅ join_code provisionado para empresa ${company.id}`);
+      }
+    } else {
+      console.warn("generate_company_join_code indisponível:", joinCodeErr);
+    }
 
     // 5. Criar registro em gyms (usando o ID da company como gym_id)
     // A tabela gyms usa TEXT como ID, então convertemos o UUID para string
@@ -360,39 +452,7 @@ async function handleAcademyPlan(args: {
       console.log(`✅ Gym criado: ${company.id}`);
     }
 
-    // 5.5. Criar código de convite padrão para alunos automaticamente
-    // Gera código aleatório de 6 caracteres (mesmo formato do inviteService)
-    const inviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
-    // Expira em 1 ano (365 dias) - tempo suficiente para a academia usar
-    const inviteExpiresAt = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
-    
-    let inviteCodeCreated = false;
-    const { data: invite, error: inviteError } = await supabase
-      .from("invites")
-      .insert({
-        academy_id: company.id,
-        created_by_user_id: company.id, // Usar company.id como criador (será atualizado quando owner criar conta)
-        invited_role: 'student',
-        code: inviteCode,
-        expires_at: inviteExpiresAt.toISOString(),
-        status: 'pending',
-      })
-      .select()
-      .single();
-
-    if (inviteError) {
-      console.warn("Erro ao criar código de convite padrão (não crítico):", inviteError);
-    } else {
-      inviteCodeCreated = true;
-      console.log(`✅ Código de convite padrão criado automaticamente: ${inviteCode} (expira em 1 ano)`);
-      // Registrar no log de auditoria
-      await logAuditEvent("default_invite_created", {
-        company_id: company.id,
-        invite_code: inviteCode,
-        master_code: masterCode,
-        expires_at: inviteExpiresAt.toISOString(),
-      });
-    }
+    // 5.5 Convites individuais de aluno descontinuados (Fase 024.6 — join_code compartilhado)
 
     // 6. Criar registro de pagamento
     const { error: paymentError } = await supabase
@@ -407,8 +467,8 @@ async function handleAcademyPlan(args: {
         description: `Pagamento - ${planName}`,
         metadata: {
           company_id: company.id,
-          master_code: masterCode,
           plan_slug: planSlug,
+          has_join_code: !!studentJoinCode,
         },
         paid_at: now.toISOString(),
       });
@@ -430,8 +490,8 @@ async function handleAcademyPlan(args: {
         description: `Fatura - ${planName} - ${planName}`,
         metadata: {
           company_id: company.id,
-          master_code: masterCode,
           plan_slug: planSlug,
+          has_join_code: !!studentJoinCode,
         },
         paid_at: now.toISOString(),
       });
@@ -442,38 +502,32 @@ async function handleAcademyPlan(args: {
       console.log("✅ Fatura criada");
     }
 
-    // 8. Enviar email com código de convite e informações de ativação
-    if (inviteCodeCreated && inviteCode) {
+    // 8. E-mail de ativação (join_code para alunos; master_code legado admin)
+  if (studentJoinCode || masterCode) {
       try {
         await sendActivationEmail({
           email: customerEmail,
           companyName: planName + " - " + customerEmail,
           masterCode: masterCode,
-          inviteCode: inviteCode,
+          joinCode: studentJoinCode ?? undefined,
           planName: planName,
         });
         console.log(`✅ Email de ativação enviado para ${customerEmail}`);
       } catch (emailError) {
         console.warn("Erro ao enviar email de ativação (não crítico):", emailError);
-        // Não falhar o processo se o email falhar
       }
     }
 
     // 9. Log de auditoria
     await logAuditEvent("company_created", {
       company_id: company.id,
-      master_code: masterCode,
       plan_slug: planSlug,
       customer_email: customerEmail,
       transaction_id: transactionId,
-      default_invite_code: inviteCodeCreated ? inviteCode : null,
+      has_join_code: !!studentJoinCode,
     });
 
-    console.log(`✅ Processo completo! Código mestre gerado: ${masterCode} para ${customerEmail}`);
-    if (inviteCodeCreated) {
-      console.log(`📧 Código de convite padrão para alunos: ${inviteCode}`);
-      console.log(`   A academia pode usar este código para convidar alunos.`);
-    }
+    console.log(`✅ Processo completo para empresa ${company.id}`);
   } catch (error) {
     console.error("Erro ao processar plano de academia:", error);
     await logAuditEvent("company_creation_error", {
@@ -495,39 +549,35 @@ async function handleB2CPlan(args: {
   const { plan, transactionId, amountPaid, customerEmail, checkoutId } = args;
 
   try {
-    // 1. Buscar ou criar usuário pelo email
-    let userId: string | null = null;
-    
-    // Primeiro, tentar buscar na tabela users pelo email
-    const { data: userByEmail, error: userEmailError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("email", customerEmail)
-      .maybeSingle();
-    
-    if (userByEmail && !userEmailError) {
-      userId = userByEmail.id;
-      console.log(`Usuário encontrado pelo email: ${customerEmail} (${userId})`);
-    } else {
-      // Se não encontrou pelo email, tentar buscar em auth.users
-      // Nota: auth.users não é acessível diretamente, então vamos tentar criar um usuário
-      // ou usar uma função RPC que busca em auth.users
-      console.warn(`Usuário não encontrado pelo email: ${customerEmail}`);
-      
-      // Tentar buscar via função RPC se existir
+  const bodyData = args.body?.data as Record<string, unknown> | undefined;
+    const metadataUserId =
+      (bodyData?.metadata as Record<string, unknown> | undefined)?.user_id?.toString() ||
+      bodyData?.user_id?.toString() ||
+      "";
+
+    let userId: string | null = metadataUserId || null;
+
+    if (userId) {
+      const { data: userRow } = await supabase.from("users").select("id").eq("id", userId).maybeSingle();
+      if (!userRow) {
+        console.error(`metadata.user_id inválido: ${userId}`);
+        userId = null;
+      }
+    }
+
+    if (!userId && customerEmail) {
       const { data: authUser, error: authError } = await supabase
         .rpc('get_user_id_by_email', { user_email: customerEmail })
         .maybeSingle();
-      
+
       if (authUser && !authError) {
-        userId = authUser.id;
-        console.log(`Usuário encontrado via RPC: ${customerEmail} (${userId})`);
+        userId = authUser.id as string;
+        console.log(`Usuário resolvido via email (RPC): ${customerEmail} (${userId})`);
       }
     }
 
     if (!userId) {
-      console.error(`Não foi possível encontrar ou criar usuário para email: ${customerEmail}`);
-      // Não podemos criar assinatura sem usuário
+      console.error(`Titular não resolvido (metadata.user_id ou email): ${customerEmail}`);
       return;
     }
 
@@ -541,6 +591,24 @@ async function handleB2CPlan(args: {
       billingCycle = 'yearly';
     } else if (plan.checkout_url_monthly && plan.checkout_url_monthly.includes(checkoutIdFromUrl)) {
       billingCycle = 'monthly';
+    }
+
+    const amountCheck = validateCaktoB2CAmount(
+      amountPaid,
+      billingCycle,
+      plan.price_monthly,
+      plan.price_yearly
+    );
+    if (!amountCheck.ok) {
+      console.error("Valor pago abaixo do plano contratado:", amountCheck.reason, amountPaid);
+      await logAuditEvent("b2c_amount_mismatch", {
+        customer_email: customerEmail,
+        transaction_id: transactionId,
+        amount_paid: amountPaid,
+        billing_cycle: billingCycle,
+        reason: amountCheck.reason,
+      });
+      return;
     }
 
     // 3. Calcular datas do período
@@ -667,6 +735,34 @@ async function handleB2CPlan(args: {
       console.log("Tabela payments não disponível ou erro ao registrar pagamento (não crítico)");
     }
 
+    const planSlug = plan.name || plan.slug;
+    const teamPlans = ['personal_team_5', 'personal_team_15'];
+    if (teamPlans.includes(planSlug)) {
+      const maxActivationsMap: Record<string, number> = {
+        personal_team_5: 5,
+        personal_team_15: 15,
+      };
+      const { data: userRow } = await supabase
+        .from("users")
+        .select("nome, username")
+        .eq("id", userId)
+        .maybeSingle();
+      const businessName = userRow?.nome || userRow?.username || customerEmail;
+      const { data: issued, error: b2bErr } = await supabase.rpc("issue_b2b_code", {
+        p_business_id: userId,
+        p_business_name: businessName,
+        p_plan_type: planSlug,
+        p_payment_id: null,
+        p_max_activations: maxActivationsMap[planSlug] ?? 5,
+        p_cakto_transaction_id: transactionId,
+      });
+      if (b2bErr) {
+        console.warn("issue_b2b_code:", b2bErr.message);
+      } else if (issued && !issued.duplicate) {
+        console.log(`✅ Código B2B emitido para ${customerEmail}: ${issued.code}`);
+      }
+    }
+
     console.log(`✅ Processo completo! Assinatura ${billingCycle} ativada para ${customerEmail}`);
   } catch (error) {
     console.error("Erro ao processar plano B2C:", error);
@@ -742,7 +838,12 @@ async function handleRecharge(args: {
     console.error("Não foi possível encontrar user_id para a recarga");
     return;
   }
-  
+
+  if (!transactionId || transactionId.length < 2) {
+    console.error("Recarga ignorada: transactionId ausente");
+    return;
+  }
+
   // 5. Calcular validade baseada no tipo
   const now = new Date();
   let validUntil: string | null = null;
@@ -762,28 +863,30 @@ async function handleRecharge(args: {
     validUntil = expiresAt;
   }
 
-  // 6. Inserir recarga com estrutura correta
-  const { error } = await supabase.from("recharges").insert({
-    user_id: userId,
-    recharge_type: rechargeType,
-    recharge_name: rechargeName,
-    amount_paid: amountPaid,
-    currency: 'BRL',
-    quantity: quantity,
-    valid_from: now.toISOString(),
-    valid_until: validUntil,
-    expires_at: expiresAt,
-    status: "active",
-    payment_status: "paid",
-    cakto_checkout_id: cleanCheckoutId || checkoutId,
-    cakto_transaction_id: transactionId,
-  });
+  const { data: registerResult, error: registerErr } = await supabase.rpc(
+    "register_and_apply_cakto_recharge",
+    {
+      p_user_id: userId,
+      p_recharge_type: rechargeType,
+      p_recharge_name: rechargeName,
+      p_amount_paid: amountPaid,
+      p_quantity: quantity,
+      p_cakto_transaction_id: transactionId,
+      p_cakto_checkout_id: cleanCheckoutId || checkoutId,
+      p_valid_until: validUntil,
+      p_expires_at: expiresAt,
+    }
+  );
 
-  if (error) {
-    console.error("Erro ao registrar recarga:", error);
-  } else {
-    console.log(`Recarga criada: ${rechargeName} para usuário ${userId}`);
+  if (registerErr) {
+    console.error("Erro register_and_apply_cakto_recharge:", registerErr);
+    return;
   }
+
+  console.log(
+    `Recarga processada: ${rechargeName} usuário ${userId} tx=${transactionId}`,
+    registerResult
+  );
 }
 
 async function handlePersonalTrainerPlan(args: {
@@ -823,7 +926,7 @@ interface ActivationEmailData {
   email: string;
   companyName: string;
   masterCode: string;
-  inviteCode: string;
+  joinCode?: string;
   planName: string;
 }
 
@@ -861,17 +964,17 @@ async function sendActivationEmail(data: ActivationEmailData): Promise<void> {
     </p>
 
     <div style="background: white; border: 2px solid #10b981; border-radius: 8px; padding: 20px; margin: 25px 0;">
-      <h2 style="color: #059669; margin-top: 0; font-size: 20px;">📧 Código de Convite para Alunos</h2>
+      <h2 style="color: #059669; margin-top: 0; font-size: 20px;">📧 Código compartilhado para alunos</h2>
       <p style="font-size: 14px; color: #6b7280; margin-bottom: 15px;">
-        Use este código para convidar seus alunos. Eles receberão <strong>3 dias grátis</strong> de IA automaticamente.
+        Repasse este código aos alunos. Eles devem criar conta, fazer login e acessar &quot;Vincular à academia&quot;.
       </p>
       <div style="background: #f0fdf4; border: 2px solid #10b981; border-radius: 6px; padding: 15px; text-align: center; margin: 15px 0;">
-        <p style="font-size: 32px; font-weight: bold; color: #059669; font-family: monospace; letter-spacing: 3px; margin: 0;">
-          ${data.inviteCode}
+        <p style="font-size: 22px; font-weight: bold; color: #059669; font-family: monospace; letter-spacing: 2px; margin: 0;">
+          ${data.joinCode ?? '(configure no painel após migration 022)'}
         </p>
       </div>
       <p style="font-size: 12px; color: #6b7280; margin-top: 10px; margin-bottom: 0;">
-        Link completo: <a href="${APP_URL}/#/login?invite=${data.inviteCode}" style="color: #10b981;">${APP_URL}/#/login?invite=${data.inviteCode}</a>
+        Painel: <a href="${APP_URL}/#/student-management" style="color: #10b981;">${APP_URL}/#/student-management</a>
       </p>
     </div>
 
@@ -927,14 +1030,14 @@ async function sendActivationEmail(data: ActivationEmailData): Promise<void> {
 
 Sua academia foi ativada com sucesso!
 
-📧 Código de Convite para Alunos: ${data.inviteCode}
-   Link: ${APP_URL}/#/login?invite=${data.inviteCode}
+📧 Código compartilhado (alunos): ${data.joinCode ?? 'ver painel'}
+   Alunos: login → #/academy-join
 
 🔑 Código Mestre da Academia: ${data.masterCode}
 
 🚀 Próximos Passos:
 1. Crie sua conta de administrador usando o email: ${data.email}
-2. Use o código de convite acima para convidar seus alunos
+2. Compartilhe o código de alunos após configurar no painel
 3. Seus alunos receberão 3 dias grátis de IA automaticamente
 4. Após o trial, seus alunos podem assinar planos individuais de IA
 
@@ -954,7 +1057,7 @@ FitCoach.IA - Sistema de Gestão para Academias
       body: JSON.stringify({
         from: EMAIL_FROM,
         to: data.email,
-        subject: `✅ Academia Ativada - Código de Convite: ${data.inviteCode}`,
+        subject: `✅ Academia Ativada - FitCoach.IA`,
         html: emailHtml,
         text: emailText,
       }),
@@ -1076,28 +1179,21 @@ async function handleAcademyManualPlan(args: {
       console.warn("Gym já existe ou erro ao criar:", gymError);
     }
 
-    // 7. Criar código de convite padrão
-    const inviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
-    const { error: inviteError } = await supabase
-      .from("invites")
-      .insert({
-        academy_id: company.id,
-        code: inviteCode,
-        invited_role: 'student',
-        expires_at: new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-        status: 'pending',
-      });
-
-    if (inviteError) {
-      console.warn("Erro ao criar código de convite:", inviteError);
+    let studentJoinCode: string | null = null;
+    const { data: joinCodeRpc, error: joinCodeErr } = await supabase.rpc(
+      "generate_company_join_code",
+    );
+    if (!joinCodeErr && joinCodeRpc) {
+      studentJoinCode = joinCodeRpc as string;
+      await supabase.from("companies").update({ join_code: studentJoinCode }).eq("id", company.id);
     }
 
-    // 8. Enviar email de ativação
     try {
       await sendActivationEmail({
         email: customerEmail,
+        companyName: planName + " - " + customerEmail,
         masterCode: masterCode,
-        inviteCode: inviteCode,
+        joinCode: studentJoinCode ?? undefined,
         planName: planName,
       });
     } catch (emailError) {
@@ -1105,7 +1201,6 @@ async function handleAcademyManualPlan(args: {
     }
 
     console.log(`✅ Plano manual ativado: ${planName} para ${customerEmail}`);
-    console.log(`📧 Código de convite: ${inviteCode}`);
   } catch (error) {
     console.error("Erro ao processar plano manual:", error);
     await logAuditEvent("manual_plan_error", {

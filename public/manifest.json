@@ -1,7 +1,7 @@
 {
   "short_name": "FitCoach.IA",
   "name": "FitCoach.IA: Agente de Treinamento Inteligente",
-  "description": "Seu Coach de Treino Inteligente com IA",
+  "description": "FitCoach.IA — Plataforma inteligente de treinamento físico com IA.",
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -32,10 +32,10 @@
   "screenshots": [],
   "shortcuts": [
     {
-      "name": "Gerar Plano Alimentar",
-      "short_name": "Plano",
-      "description": "Gere um plano alimentar personalizado",
-      "url": "/#/generator",
+      "name": "Meu Plano de Treino",
+      "short_name": "Treino",
+      "description": "Acesse seu plano de treino e bem-estar",
+      "url": "/#/wellness",
       "icons": [
         {
           "src": "/icons/icon-192.png",
@@ -44,10 +44,10 @@
       ]
     },
     {
-      "name": "Analisar Refeição",
-      "short_name": "Analisar",
-      "description": "Analise uma foto da sua refeição",
-      "url": "/#/analyzer",
+      "name": "Biblioteca de Exercícios",
+      "short_name": "Biblioteca",
+      "description": "Explore exercícios e conteúdos de treino",
+      "url": "/#/biblioteca",
       "icons": [
         {
           "src": "/icons/icon-192.png",

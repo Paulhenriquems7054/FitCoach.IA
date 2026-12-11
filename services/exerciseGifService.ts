@@ -971,6 +971,23 @@ function expandSynonyms(normalized: string): string[] {
  * @param path - Caminho do GIF (pode ser parcial ou completo)
  * @returns Caminho normalizado no formato /gifs/pasta/arquivo.gif
  */
+/**
+ * Caminho local autoritativo para <img src> — preserva `/GIFS/pasta/arquivo.gif`
+ * gerado por getAvailableExercisesWithGifPaths / getExerciseGif (match exato).
+ * Só normaliza caminhos parciais ou legados.
+ */
+export function coalesceGifLocalPath(path: string): string {
+  if (!path) return path;
+  const withSlash = path.startsWith('/') ? path : `/${path}`;
+  if (/^\/gifs\//i.test(withSlash)) {
+    return withSlash.replace(/^\/gifs\//i, '/GIFS/');
+  }
+  if (withSlash.startsWith('/GIFS/')) {
+    return withSlash;
+  }
+  return normalizeGifPath(withSlash);
+}
+
 export function normalizeGifPath(path: string): string {
   if (!path) return path;
 

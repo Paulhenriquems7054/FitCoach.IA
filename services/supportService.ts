@@ -223,7 +223,7 @@ class SupportService {
       {
         id: 'kb-2',
         title: 'Como usar o assistente de IA',
-        content: 'O assistente de IA está disponível em texto e voz. Você pode fazer perguntas sobre nutrição, treinos, e receber recomendações personalizadas. Use o chat de texto para perguntas rápidas ou o chat de voz para conversas mais naturais.',
+        content: 'O assistente de IA está disponível em texto e voz. Você pode fazer perguntas sobre treinos, recuperação e bem-estar físico, e receber recomendações personalizadas. Use o chat de texto para perguntas rápidas ou o chat de voz para conversas mais naturais.',
         category: 'features',
         tags: ['IA', 'chat', 'assistente'],
         views: 0,

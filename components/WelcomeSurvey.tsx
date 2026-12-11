@@ -1,23 +1,27 @@
 /**
- * Enquete de Boas-Vindas - Nutri.IA
- * 
- * Estrutura completa conforme especificação:
- * 1. Dados Físicos (sexo, idade, altura, peso)
- * 2. Objetivo Principal
- * 3. Nível de Atividade
- * 4. Restrições e Preferências Alimentares
- * 5. Rotina e Hábitos
- * 6. Treino
- * 7. Suplementação
+ * Enquete de Boas-Vindas — FitCoach.IA (treinamento físico)
+ *
+ * Estrutura:
+ * 1. Dados físicos
+ * 2. Objetivo principal de treino
+ * 3. Nível de atividade
+ * 4. Saúde e limitações para treino
+ * 5. Disponibilidade e rotina de treino
+ * 6. Experiência com treino
+ * 7. Suplementação (opcional)
  * 8. Metas
+ *
+ * Chaves `nutriIA_enquete_*` mantidas para compatibilidade com respostas salvas (FASE 031.2).
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { logger } from '../utils/logger';
 import { useUser } from '../context/UserContext';
+import { useAuthorization } from '../context/AuthorizationContext';
 import { useRouter } from '../hooks/useRouter';
 import { Goal } from '../types';
+import { shouldPromptWelcomeSurvey } from '../utils/welcomeSurveyEligibility';
 
 type QuestionType = 'text' | 'number' | 'choice' | 'choice-multiple' | 'choice-other' | 'time-list';
 
@@ -108,7 +112,7 @@ const questions: Question[] = [
     prompt: 'Qual seu sexo?',
     type: 'choice',
     section: 'Dados Físicos',
-    purpose: 'Cálculos nutricionais e TMB',
+    purpose: 'Volume e intensidade de treino',
     options: [
       'Masculino',
       'Feminino',
@@ -151,7 +155,7 @@ const questions: Question[] = [
     prompt: 'Qual seu objetivo atual?',
     type: 'choice',
     section: 'Objetivo Principal',
-    purpose: 'Direcionamento de calorias/macros',
+    purpose: 'Prescrição de treino',
     options: [
       'Perder peso',
       'Ganhar massa muscular',
@@ -179,55 +183,60 @@ const questions: Question[] = [
   },
 
   // ============================================
-  // 4. RESTRIÇÕES E PREFERÊNCIAS ALIMENTARES
+  // 4. SAÚDE E LIMITAÇÕES (IDs legados: restricoes, nao_gosta, prefere)
   // ============================================
   {
     id: 'restricoes',
-    prompt: 'Você tem alguma restrição alimentar?',
+    prompt: 'Você tem alguma limitação física ou lesão que afete o treino?',
     type: 'choice-multiple',
-    section: 'Restrições e Preferências',
-    purpose: 'Personalização de planos alimentares',
+    section: 'Saúde e Limitações',
+    purpose: 'Segurança e adaptação de exercícios',
     options: [
       'Nenhuma',
-      'Lactose',
-      'Glúten',
-      'Vegano',
-      'Vegetariano',
-      'Diabético',
-      'Hipertenso',
+      'Joelho',
+      'Coluna',
+      'Ombro',
+      'Cardíaca (acompanhamento médico)',
       'Outras',
     ],
   },
   {
     id: 'restricoes_outras',
-    prompt: 'Descreva outras restrições (se selecionou "Outras"):',
+    prompt: 'Descreva outras limitações (se selecionou "Outras"):',
     type: 'text',
-    section: 'Restrições e Preferências',
-    placeholder: 'Ex: Alergia a frutos do mar, intolerância a frutose...',
+    section: 'Saúde e Limitações',
+    placeholder: 'Ex: Tendinite no punho, hérnia de disco controlada...',
   },
   {
     id: 'nao_gosta',
-    prompt: 'Alimentos que você NÃO gosta:',
+    prompt: 'Exercícios ou modalidades que você prefere evitar:',
     type: 'text',
-    section: 'Restrições e Preferências',
-    placeholder: 'Ex: Brócolis, peixe, ovos...',
+    section: 'Saúde e Limitações',
+    placeholder: 'Ex: Corrida, agachamento livre, crossfit...',
   },
   {
     id: 'prefere',
-    prompt: 'Alimentos que você prefere comer:',
-    type: 'text',
-    section: 'Restrições e Preferências',
-    placeholder: 'Ex: Frango, arroz, batata doce...',
+    prompt: 'Equipamentos ou ambiente disponível para treinar:',
+    type: 'choice-multiple',
+    section: 'Saúde e Limitações',
+    options: [
+      'Academia completa',
+      'Halteres em casa',
+      'Peso corporal',
+      'Elásticos',
+      'Cardio (esteira/bike)',
+      'Parque/ar livre',
+    ],
   },
 
   // ============================================
-  // 5. ROTINA E HÁBITOS
+  // 5. DISPONIBILIDADE E ROTINA DE TREINO
   // ============================================
   {
     id: 'refeicoes_dia',
-    prompt: 'Quantas refeições você faz por dia?',
+    prompt: 'Quantos dias por semana você pode treinar? (ID legado: refeicoes_dia)',
     type: 'choice',
-    section: 'Rotina e Hábitos',
+    section: 'Rotina de Treino',
     options: [
       '2',
       '3',
@@ -237,20 +246,20 @@ const questions: Question[] = [
   },
   {
     id: 'horarios_refeicoes',
-    prompt: 'Horários aproximados das refeições:',
+    prompt: 'Horários preferidos para treinar:',
     type: 'time-list',
-    section: 'Rotina e Hábitos',
+    section: 'Rotina de Treino',
     maxItems: 6,
   },
   {
     id: 'cozinha',
-    prompt: 'Você costuma cozinhar ou prefere opções prontas?',
+    prompt: 'Sua rotina de treino é mais:',
     type: 'choice',
-    section: 'Rotina e Hábitos',
+    section: 'Rotina de Treino',
     options: [
-      'Cozinho',
-      'Não cozinho',
-      'Meio-termo',
+      'Em casa',
+      'Na academia',
+      'Mista (casa + academia)',
     ],
   },
 
@@ -364,6 +373,7 @@ type WelcomeSurveyProps = {
 
 const WelcomeSurvey: React.FC<WelcomeSurveyProps> = ({ showCompletedMessage = true, onCompleted }) => {
   const { setUser, user } = useUser();
+  const { snapshot } = useAuthorization();
   const { path } = useRouter();
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<Record<string, AnswerValue>>(baseAnswers);
@@ -400,11 +410,16 @@ const WelcomeSurvey: React.FC<WelcomeSurveyProps> = ({ showCompletedMessage = tr
           return;
         }
         
-        // IMPORTANTE B2B2C: Enquete é APENAS para alunos (tenantRole === 'student')
-        // Não mostrar para admin academia, personal, developer ou usuários B2C puros
-        const isStudent = user?.tenantRole === 'student' || user?.gymRole === 'student';
-        if (!isStudent) {
-          logger.debug(`WelcomeSurvey: Usuário não é aluno (tenantRole: ${user?.tenantRole}, gymRole: ${user?.gymRole}), não exibindo enquete`, 'WelcomeSurvey');
+        const ctx = snapshot.platform.context;
+        const eligible = shouldPromptWelcomeSurvey(user ?? undefined, {
+          isPlatformSuperAdmin: ctx.isPlatformSuperAdmin,
+          isPlatformDeveloper: ctx.isPlatformDeveloper,
+        });
+        if (!eligible) {
+          logger.debug(
+            `WelcomeSurvey: perfil não elegível (tenantRole: ${user?.tenantRole}, gymRole: ${user?.gymRole}, academyId: ${user?.academyId})`,
+            'WelcomeSurvey',
+          );
           setShowSurvey(false);
           setIsChecking(false);
           return;
@@ -423,14 +438,20 @@ const WelcomeSurvey: React.FC<WelcomeSurveyProps> = ({ showCompletedMessage = tr
           }
         }
         const hasAnswered = localStorage.getItem(STORAGE_FLAG);
-        const shouldShow = !hasAnswered && isOnWelcomeSurveyPage && isStudent;
-        logger.debug(`WelcomeSurvey: Verificando status da enquete (hasAnswered: ${!!hasAnswered}, shouldShow: ${shouldShow}, isStudent: ${isStudent}, path: ${normalizedPath})`, 'WelcomeSurvey');
+        const shouldShow = !hasAnswered && isOnWelcomeSurveyPage && eligible;
+        logger.debug(
+          `WelcomeSurvey: enquete (hasAnswered: ${!!hasAnswered}, shouldShow: ${shouldShow}, eligible: ${eligible}, path: ${normalizedPath})`,
+          'WelcomeSurvey',
+        );
         setShowSurvey(shouldShow);
       } catch (error) {
         logger.warn('Não foi possível acessar o localStorage', 'WelcomeSurvey', error);
-        // Só mostrar se estiver na rota correta E for aluno
-        const isStudent = user?.tenantRole === 'student' || user?.gymRole === 'student';
-        setShowSurvey(isOnWelcomeSurveyPage && isStudent);
+        const ctx = snapshot.platform.context;
+        const eligible = shouldPromptWelcomeSurvey(user ?? undefined, {
+          isPlatformSuperAdmin: ctx.isPlatformSuperAdmin,
+          isPlatformDeveloper: ctx.isPlatformDeveloper,
+        });
+        setShowSurvey(isOnWelcomeSurveyPage && eligible);
       } finally {
         setIsChecking(false);
       }
@@ -444,7 +465,19 @@ const WelcomeSurvey: React.FC<WelcomeSurveyProps> = ({ showCompletedMessage = tr
       }, 100);
       return () => clearTimeout(timer);
     }
-  }, [user?.username, user?.tenantRole, user?.gymRole, STORAGE_FLAG, mounted, isOnWelcomeSurveyPage, normalizedPath]);
+  }, [
+    user?.username,
+    user?.tenantRole,
+    user?.gymRole,
+    user?.academyId,
+    user?.gymId,
+    snapshot.platform.context.isPlatformSuperAdmin,
+    snapshot.platform.context.isPlatformDeveloper,
+    STORAGE_FLAG,
+    mounted,
+    isOnWelcomeSurveyPage,
+    normalizedPath,
+  ]);
 
   // Lógica condicional: algumas perguntas só aparecem se outras foram respondidas
   const shouldShowQuestion = (question: Question): boolean => {
@@ -696,7 +729,7 @@ const WelcomeSurvey: React.FC<WelcomeSurveyProps> = ({ showCompletedMessage = tr
       logger.error('Erro ao atualizar perfil do usuário', 'WelcomeSurvey', error);
     }
 
-    logger.info(`Respostas da Enquete Nutri.IA: ${JSON.stringify(payload)}`, 'WelcomeSurvey');
+    logger.info(`Respostas da Enquete FitCoach.IA: ${JSON.stringify(payload)}`, 'WelcomeSurvey');
     setShowSummary(true);
   };
 

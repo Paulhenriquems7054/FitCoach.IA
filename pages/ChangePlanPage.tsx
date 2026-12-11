@@ -43,7 +43,12 @@ export function ChangePlanPage() {
       const result = await changePlan(user.id, planName);
 
       if (result.success) {
-        showSuccess('Plano alterado com sucesso!');
+        if (result.requiresCheckout && result.checkoutUrl) {
+          showSuccess('Redirecionando para o checkout seguro...');
+          window.location.href = result.checkoutUrl;
+          return;
+        }
+        showSuccess('Solicitação registrada. Confirme o pagamento para ativar o novo plano.');
         await refresh();
         await loadPlans();
       } else {

@@ -2,9 +2,9 @@
 <img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
 </div>
 
-# Nutri.IA - Agente Nutricional Inteligente
+# FitCoach.IA — Plataforma de Treino com IA
 
-Sistema completo de gestão nutricional com inteligência artificial para criar planos alimentares personalizados, análise de refeições e muito mais.
+Sistema de gestão de academias, personal trainers e alunos, com prescrição de treinos, acompanhamento de sessões e assistente de IA especializado em treinamento físico.
 
 ## 🚀 Como Executar Localmente
 

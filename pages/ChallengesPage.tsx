@@ -10,13 +10,13 @@ const challenges: Challenge[] = [
     { id: 'daily_water', type: 'daily', title: 'Beba 2L de Água', description: 'Mantenha-se hidratado ao longo do dia.', points: 10 },
     { id: 'daily_fruit', type: 'daily', title: 'Coma uma Fruta', description: 'Adicione uma porção de fruta à sua dieta.', points: 5 },
     { id: 'daily_walk', type: 'daily', title: 'Caminhada de 15 min', description: 'Faça uma pequena caminhada para se movimentar.', points: 15 },
-    { id: 'weekly_veggie', type: 'weekly', title: 'Experimente um Novo Vegetal', description: 'Descubra um novo sabor e nutriente esta semana.', points: 30 },
-    { id: 'weekly_mealprep', type: 'weekly', title: 'Planeje 3 Refeições', description: 'Organize suas refeições para a semana.', points: 50 },
+    { id: 'weekly_new_exercise', type: 'weekly', title: 'Experimente um Novo Exercício', description: 'Adicione um movimento novo ao treino desta semana com técnica segura.', points: 30 },
+    { id: 'weekly_workout_plan', type: 'weekly', title: 'Planeje 3 Treinos', description: 'Organize sua semana de treinos com horários definidos.', points: 50 },
 ];
 
 const achievements: Achievement[] = [
     { id: 'first_points', title: 'Iniciante Engajado', description: 'Ganhe seus primeiros pontos.', check: (user) => user.points > 0 },
-    { id: 'first_plan', title: 'Planejador', description: 'Gere seu primeiro plano alimentar.', check: (user) => user.points >= 10 }, // Assuming plan gives 10
+    { id: 'first_plan', title: 'Planejador', description: 'Gere seu primeiro plano de treino.', check: (user) => user.points >= 10 },
     { id: 'score_85', title: 'Consistente', description: 'Alcance um Score de Disciplina de 85.', check: (user) => user.disciplineScore >= 85 },
     { id: 'points_100', title: 'Centurião', description: 'Acumule 100 pontos.', check: (user) => user.points >= 100 },
     { id: 'first_challenge', title: 'Desafiante', description: 'Complete seu primeiro desafio.', check: (user) => user.completedChallengeIds.length > 0 },

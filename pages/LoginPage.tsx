@@ -9,17 +9,59 @@ import { useTheme } from '../context/ThemeContext';
 import { MoonIcon } from '../components/icons/MoonIcon';
 import { SunIcon } from '../components/icons/SunIcon';
 import { XIcon } from '../components/icons/XIcon';
+import { KeyIcon } from '../components/icons/KeyIcon';
 import { EyeIcon } from '../components/icons/EyeIcon';
 import { EyeSlashIcon } from '../components/icons/EyeSlashIcon';
 import { useToast } from '../components/ui/Toast';
 import { getSupabaseClient, getUserFromSupabase } from '../services/supabaseService';
 import { getDemoUser } from '../services/demoService';
-import { validateCoupon, applyCouponToUser } from '../services/couponService';
 import type { LoginCredentials } from '../types';
 import { sanitizeInput, sanitizeEmail } from '../utils/security';
 import { getAccountType } from '../utils/accountType';
+import { shouldPromptWelcomeSurvey } from '../utils/welcomeSurveyEligibility';
 import { logger } from '../utils/logger';
-import { acceptInvite, validateInvite } from '../services/inviteService';
+import { acceptInvite } from '../services/inviteService';
+import { LoginScreen } from '../components/login/LoginScreen';
+import {
+    mapJoinCodeError,
+    previewCompanyJoinCode,
+    redeemCompanyJoinCode,
+} from '../services/joinCodeService';
+import { fetchPendingCompanyAdminClaimHint } from '../services/claimAcademyService';
+import { SUPABASE_PASSWORD_RECOVERY_SESSION_KEY } from '../utils/supabaseAuthCallback';
+
+const PENDING_ACADEMY_JOIN_CODE_KEY = 'fitcoach.pending_academy_join_code';
+
+function setPendingAcademyJoinCode(code: string): void {
+    const normalized = code.trim().toUpperCase();
+    sessionStorage.setItem(PENDING_ACADEMY_JOIN_CODE_KEY, normalized);
+    try {
+        localStorage.setItem(PENDING_ACADEMY_JOIN_CODE_KEY, normalized);
+    } catch {
+        /* quota / private mode */
+    }
+}
+
+function getPendingAcademyJoinCode(): string | null {
+    const fromSession = sessionStorage.getItem(PENDING_ACADEMY_JOIN_CODE_KEY);
+    if (fromSession?.trim()) return fromSession.trim().toUpperCase();
+    try {
+        const fromLocal = localStorage.getItem(PENDING_ACADEMY_JOIN_CODE_KEY);
+        if (fromLocal?.trim()) return fromLocal.trim().toUpperCase();
+    } catch {
+        /* ignore */
+    }
+    return null;
+}
+
+function clearPendingAcademyJoinCode(): void {
+    sessionStorage.removeItem(PENDING_ACADEMY_JOIN_CODE_KEY);
+    try {
+        localStorage.removeItem(PENDING_ACADEMY_JOIN_CODE_KEY);
+    } catch {
+        /* ignore */
+    }
+}
 
 const LoginPage: React.FC = () => {
     const { user, setUser } = useUser();
@@ -37,31 +79,36 @@ const LoginPage: React.FC = () => {
     const [forgotPasswordError, setForgotPasswordError] = useState<string | null>(null);
     const [forgotPasswordSuccess, setForgotPasswordSuccess] = useState<string | null>(null);
     const [isResettingPassword, setIsResettingPassword] = useState(false);
+    const [showSupabaseRecoveryModal, setShowSupabaseRecoveryModal] = useState(false);
+    const [supabaseRecoveryError, setSupabaseRecoveryError] = useState<string | null>(null);
+    const [supabaseRecoverySuccess, setSupabaseRecoverySuccess] = useState<string | null>(null);
+    const [isUpdatingSupabasePassword, setIsUpdatingSupabasePassword] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
     const [showNewPassword, setShowNewPassword] = useState(false);
     const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false);
     
     // Estados para cadastro com código de convite
     const [showSignup, setShowSignup] = useState(false);
-    const [signupStep, setSignupStep] = useState<1 | 2>(1); // 1: código, 2: dados de acesso
+    const [signupStep, setSignupStep] = useState<2>(2);
     const [signupName, setSignupName] = useState('');
     const [signupEmail, setSignupEmail] = useState('');
     const [signupPassword, setSignupPassword] = useState('');
     const [signupConfirmPassword, setSignupConfirmPassword] = useState('');
-    const [signupCouponCode, setSignupCouponCode] = useState('');
     const [signupError, setSignupError] = useState<string | null>(null);
     const [signupSuccess, setSignupSuccess] = useState<string | null>(null);
     const [isSigningUp, setIsSigningUp] = useState(false);
     const [showSignupPassword, setShowSignupPassword] = useState(false);
     const [showSignupConfirmPassword, setShowSignupConfirmPassword] = useState(false);
-    const [couponValidated, setCouponValidated] = useState(false);
-    const [validatedCouponPlan, setValidatedCouponPlan] = useState<string | null>(null);
     // Convite B2B2C (academy -> aluno/personal)
     const [inviteCode, setInviteCode] = useState<string | null>(null);
     const [inviteError, setInviteError] = useState<string | null>(null);
     const [inviteInfo, setInviteInfo] = useState<{ academyId: string; invitedRole: 'student' | 'personal' } | null>(null);
     // NOVO: Escolha de teste (COM IA ou SEM IA) - apenas para novos usuários sem código
     const [testeComIA, setTesteComIA] = useState<boolean | null>(null);
+    /** Apenas UX no modal de cadastro — não altera regras de auth */
+    const [signupUiContext, setSignupUiContext] = useState<'student_first' | 'admin_register' | null>(null);
+    const [signupJoinCode, setSignupJoinCode] = useState('');
+    const [signupJoinAcademyHint, setSignupJoinAcademyHint] = useState<string | null>(null);
 
     // Processar token de acesso do email (quando usuário clica no link do email)
     useEffect(() => {
@@ -84,36 +131,123 @@ const LoginPage: React.FC = () => {
             handleTokenLogin(token);
         }
 
-        // Se houver código de convite, validar e armazenar
+        // Convite individual (?invite=) descontinuado para alunos — usar /academy-join após login
         if (inviteParam) {
-            const cleaned = inviteParam.trim().toUpperCase();
-            setInviteCode(cleaned);
-            (async () => {
-                try {
-                    const result = await validateInvite(cleaned);
-                    if (!result.valid || !result.academyId || !result.invitedRole) {
-                        setInviteError(result.error || 'Convite inválido ou expirado.');
-                        // Garantir que inviteInfo seja null quando inválido
+            setInviteCode(null);
                         setInviteInfo(null);
+            setInviteError(
+                'Convites individuais foram substituídos pelo código compartilhado da academia. ' +
+                'Crie sua conta, faça login e acesse "Vincular à academia" (#/academy-join).',
+            );
                     } else {
-                        setInviteInfo({
-                            academyId: result.academyId,
-                            invitedRole: result.invitedRole,
-                        });
-                        setInviteError(null);
-                    }
-                } catch (err) {
-                    const msg = err instanceof Error ? err.message : 'Erro ao validar convite.';
-                    setInviteError(msg);
-                    // Garantir que inviteInfo seja null em caso de erro
                     setInviteInfo(null);
                 }
-            })();
-        } else {
-            // Garantir que inviteInfo seja null quando não há parâmetro invite
-            setInviteInfo(null);
+
+        const joinFromUrl =
+            urlParams.get('join') ||
+            (window.location.hash
+                ? new URLSearchParams(window.location.hash.split('?')[1] || '').get('join')
+                : null);
+        const signupMode =
+            urlParams.get('signup') ||
+            (window.location.hash
+                ? new URLSearchParams(window.location.hash.split('?')[1] || '').get('signup')
+                : null);
+
+        if (joinFromUrl?.trim() || signupMode === 'student') {
+            if (joinFromUrl?.trim()) {
+                setSignupJoinCode(joinFromUrl.trim().toUpperCase());
+            }
+            setSignupUiContext('student_first');
+            setTesteComIA(false);
+            setSignupError(null);
+            setShowSignup(true);
         }
     }, []);
+
+  // Link de "Reset password" do e-mail Supabase (type=recovery)
+    useEffect(() => {
+        const supabase = getSupabaseClient();
+
+        if (sessionStorage.getItem(SUPABASE_PASSWORD_RECOVERY_SESSION_KEY) === '1') {
+            setShowSupabaseRecoveryModal(true);
+        }
+
+        const hashQuery = window.location.hash.includes('?')
+            ? window.location.hash.split('?')[1]
+            : '';
+        if (new URLSearchParams(hashQuery).get('recovery') === '1') {
+            setShowSupabaseRecoveryModal(true);
+        }
+
+        const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+            if (event === 'PASSWORD_RECOVERY') {
+                sessionStorage.setItem(SUPABASE_PASSWORD_RECOVERY_SESSION_KEY, '1');
+                setShowSupabaseRecoveryModal(true);
+            }
+        });
+
+        return () => {
+            subscription.unsubscribe();
+        };
+    }, []);
+
+    const closeSupabaseRecoveryModal = () => {
+        setShowSupabaseRecoveryModal(false);
+        setNewPassword('');
+        setConfirmNewPassword('');
+        setSupabaseRecoveryError(null);
+        setSupabaseRecoverySuccess(null);
+        setShowNewPassword(false);
+        setShowConfirmNewPassword(false);
+        sessionStorage.removeItem(SUPABASE_PASSWORD_RECOVERY_SESSION_KEY);
+    };
+
+    const handleSupabasePasswordRecovery = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setSupabaseRecoveryError(null);
+        setSupabaseRecoverySuccess(null);
+        setIsUpdatingSupabasePassword(true);
+
+        try {
+            if (!newPassword.trim()) {
+                setSupabaseRecoveryError('Informe a nova senha.');
+                return;
+            }
+            if (newPassword.length < 6) {
+                setSupabaseRecoveryError('A senha deve ter pelo menos 6 caracteres.');
+                return;
+            }
+            if (newPassword !== confirmNewPassword) {
+                setSupabaseRecoveryError('As senhas não coincidem.');
+                return;
+            }
+
+            const supabase = getSupabaseClient();
+            const { error } = await supabase.auth.updateUser({ password: newPassword });
+            if (error) {
+                setSupabaseRecoveryError(error.message || 'Não foi possível atualizar a senha.');
+                return;
+            }
+
+            await supabase.auth.signOut();
+            sessionStorage.removeItem(SUPABASE_PASSWORD_RECOVERY_SESSION_KEY);
+            setSupabaseRecoverySuccess('Senha atualizada! Entre com seu e-mail e a nova senha.');
+            showSuccess('Senha atualizada com sucesso!');
+            setNewPassword('');
+            setConfirmNewPassword('');
+
+            setTimeout(() => {
+                closeSupabaseRecoveryModal();
+            }, 2500);
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Erro ao redefinir senha.';
+            setSupabaseRecoveryError(msg);
+            showError(msg);
+        } finally {
+            setIsUpdatingSupabasePassword(false);
+        }
+    };
 
     const handleTokenLogin = async (token: string) => {
         setIsLoading(true);
@@ -282,55 +416,6 @@ const LoginPage: React.FC = () => {
         }
     };
 
-    const handleValidateCoupon = async () => {
-        if (!signupCouponCode.trim()) {
-            setSignupError('Por favor, informe o código de convite ou código mestre');
-            setCouponValidated(false);
-            setValidatedCouponPlan(null);
-            return;
-        }
-
-        setSignupError(null);
-        
-        // Primeiro, tentar validar como código mestre (master_code)
-        const { validateMasterCode } = await import('../services/masterCodeService');
-        const masterCodeValidation = await validateMasterCode(signupCouponCode.trim().toUpperCase());
-        
-        if (masterCodeValidation.isValid && masterCodeValidation.company) {
-            // Código mestre válido
-            setSignupError(null); // Limpar erros anteriores
-            setCouponValidated(true);
-            setValidatedCouponPlan(masterCodeValidation.company.planType);
-            showSuccess(`Código mestre válido! Você será vinculado à academia: ${masterCodeValidation.company.name}`);
-            // Avançar para a etapa 2 (criação de conta) apenas se estiver na etapa 1
-            if (signupStep === 1) {
-                setSignupStep(2);
-            }
-            return;
-        }
-        
-        // Se não for código mestre, tentar validar como cupom
-        const validation = await validateCoupon(signupCouponCode.trim());
-        
-        if (validation.isValid && validation.coupon) {
-            setSignupError(null); // Limpar erros anteriores
-            setCouponValidated(true);
-            setValidatedCouponPlan(validation.coupon.planLinked);
-            showSuccess(`Código válido! Você receberá o plano: ${validation.coupon.planLinked}`);
-            // Avançar para a etapa 2 (criação de conta) apenas se estiver na etapa 1
-            if (signupStep === 1) {
-                setSignupStep(2);
-            }
-        } else {
-            setCouponValidated(false);
-            setValidatedCouponPlan(null);
-            // Mostrar erro do código mestre se cupom também falhar
-            const errorMsg = masterCodeValidation.error || validation.error || 'Código de convite ou código mestre inválido';
-            setSignupError(errorMsg);
-            showError(errorMsg);
-        }
-    };
-
     const handleSignup = async (e: React.FormEvent) => {
         e.preventDefault();
         setSignupError(null);
@@ -338,21 +423,6 @@ const LoginPage: React.FC = () => {
         setIsSigningUp(true);
 
         try {
-            // Fluxo de convite acadêmico (B2B2C) via ?invite=CODE
-            // Se há inviteCode válido, não obrigar cupom/código mestre
-            // Se não há cupom nem invite, permitir criar conta com trial de 3 dias
-            const hasCouponOrInvite = inviteInfo || (signupCouponCode.trim() && couponValidated);
-            
-            if (!inviteInfo && !signupCouponCode.trim()) {
-                // Sem cupom e sem invite - permitir trial gratuito de 3 dias
-                // Não precisa validar nada, apenas continuar o fluxo
-            } else if (!inviteInfo && signupCouponCode.trim() && !couponValidated) {
-                // Tem cupom mas não foi validado - precisa validar
-                setSignupError('Por favor, valide seu código de convite antes de concluir o cadastro.');
-                    setIsSigningUp(false);
-                    return;
-            }
-
             // Validações básicas
             if (!signupName.trim()) {
                 setSignupError('Por favor, informe seu nome');
@@ -391,31 +461,11 @@ const LoginPage: React.FC = () => {
                 return;
             }
 
-            // Validar cupom ou código mestre se fornecido
-            let couponPlan: string | null = null;
-            let isMasterCode = false;
-            
-            if (signupCouponCode.trim()) {
-                // Primeiro, tentar validar como código mestre
-                const { validateMasterCode } = await import('../services/masterCodeService');
-                const masterCodeValidation = await validateMasterCode(signupCouponCode.trim().toUpperCase());
-                
-                if (masterCodeValidation.isValid && masterCodeValidation.company) {
-                    // É código mestre válido
-                    isMasterCode = true;
-                    couponPlan = masterCodeValidation.company.planType;
-                } else {
-                    // Se não for código mestre, tentar validar como cupom
-                    const validation = await validateCoupon(signupCouponCode.trim());
-                    if (!validation.isValid) {
-                        setSignupError(validation.error || 'Código de convite ou código mestre inválido');
+            const normalizedJoinCode = signupJoinCode.trim().toUpperCase();
+            if (signupUiContext === 'student_first' && !normalizedJoinCode) {
+                setSignupError('Informe o código da academia fornecido pelo responsável.');
                         setIsSigningUp(false);
                         return;
-                    }
-                    if (validation.coupon) {
-                        couponPlan = validation.coupon.planLinked;
-                    }
-                }
             }
 
             // Criar usuário no Supabase Auth
@@ -444,7 +494,6 @@ const LoginPage: React.FC = () => {
             const userId = authData.user.id;
             logger.info(`Usuário criado no Supabase Auth com ID: ${userId}`, 'LoginPage');
             
-            // Verificar se email precisa ser confirmado
             const needsEmailConfirmation = authData.user.email_confirmed_at === null;
             if (needsEmailConfirmation) {
                 logger.info('Email precisa ser confirmado antes de fazer login', 'LoginPage');
@@ -526,23 +575,14 @@ const LoginPage: React.FC = () => {
                 }
             }
 
-            // Determinar tipo de conta e inicializar trial
-            const accountType: 'individual' | 'academy' = (couponPlan && (couponPlan.includes('academy') || couponPlan.includes('personal'))) 
-                ? 'academy' 
-                : 'individual';
-            
+            const accountType: 'individual' | 'academy' = 'individual';
             const now = new Date();
-            
-            // Se não há cupom nem invite (usuário comum sem cupom), criar trial de 3 dias
-            const isTrialWithoutCoupon = !hasCouponOrInvite;
-            const trialDays = isTrialWithoutCoupon ? 3 : (accountType === 'individual' ? 7 : 14);
+            const isTrialWithoutCoupon = !inviteInfo;
+            const trialDays = isTrialWithoutCoupon ? 3 : inviteInfo?.invitedRole === 'student' ? 7 : 14;
             const trialEndDate = new Date(now);
             trialEndDate.setDate(trialEndDate.getDate() + trialDays);
+            const subscriptionStatus = 'trial' as const;
             
-            // Se cupom válido e plano pago, usar 'active', senão iniciar com 'trial'
-            const subscriptionStatus = (couponPlan && couponPlan !== 'free') ? 'active' as const : 'trial' as const;
-            
-            // Criar registro na tabela users com plano do cupom
             const userData = {
                 nome: sanitizeInput(signupName.trim(), 100),
                 username: usernameToUse,
@@ -558,8 +598,7 @@ const LoginPage: React.FC = () => {
                 weightHistory: [],
                 role: 'user' as const,
                 subscription: 'free' as const,
-                // Aplicar plano do cupom se houver
-                planType: couponPlan ? couponPlan as any : 'free',
+                planType: 'free',
                 subscriptionStatus: subscriptionStatus,
                 accountType: accountType,
                 // Para trial de 3 dias (sem cupom), usar expiryDate em vez de trialEndDate
@@ -683,43 +722,7 @@ const LoginPage: React.FC = () => {
                 logger.info('Perfil do usuário criado com sucesso pelo trigger!', 'LoginPage');
             }
 
-            // Aplicar cupom ou vincular via código mestre (apenas se fornecido)
-            if (signupCouponCode.trim()) {
-                // Primeiro, tentar vincular via código mestre
-                const { validateMasterCode, linkUserToCompanyByMasterCode } = await import('../services/masterCodeService');
-                const masterCodeValidation = await validateMasterCode(signupCouponCode.trim().toUpperCase());
-                
-                if (masterCodeValidation.isValid && masterCodeValidation.company) {
-                    // Vincular usuário à academia via código mestre
-                    // Passar o email para permitir verificação automática de admin
-                    const linkResult = await linkUserToCompanyByMasterCode(
-                        signupCouponCode.trim().toUpperCase(), 
-                        userId,
-                        sanitizedEmail // Passar email para verificação de admin
-                    );
-                    if (!linkResult.success) {
-                        logger.warn('Erro ao vincular via código mestre', 'LoginPage', { error: linkResult.error });
-                        // Não bloquear o cadastro se falhar vincular
-                    } else {
-                        if (linkResult.isAdmin) {
-                            logger.info(`Usuário ${userId} vinculado à academia ${linkResult.companyId} via master_code como ADMINISTRADOR`, 'LoginPage');
-                        } else {
-                            logger.info(`Usuário ${userId} vinculado à academia ${linkResult.companyId} via master_code como ALUNO`, 'LoginPage');
-                        }
-                    }
-                } else if (couponPlan) {
-                    // Se não for código mestre, tentar aplicar cupom
-                    const applyResult = await applyCouponToUser(signupCouponCode.trim(), userId);
-                    if (!applyResult.success) {
-                        logger.warn('Erro ao aplicar cupom', 'LoginPage', { error: applyResult.error });
-                        // Não bloquear o cadastro se falhar aplicar o cupom
-                    }
-                }
-            }
-
-            // NOVA LÓGICA: Trial apenas para usuários indicados (sem código de academia)
-            // Se o usuário NÃO tem código de convite da academia, dar trial de 3 dias
-            const isReferredUser = !inviteCode && !signupCouponCode.trim();
+            const isReferredUser = !inviteCode;
             
             if (isReferredUser) {
                 try {
@@ -774,8 +777,41 @@ const LoginPage: React.FC = () => {
                 }
             }
 
-            // Mensagem de sucesso com instruções claras
+            let academyLinkedOnSignup = false;
+            if (signupUiContext === 'student_first' && normalizedJoinCode) {
+                if (sessionActive) {
+                    const joinPreview = await previewCompanyJoinCode(normalizedJoinCode);
+                    if (joinPreview.ok && joinPreview.companyDisplayName) {
+                        setSignupJoinAcademyHint(joinPreview.companyDisplayName);
+                    }
+                    const redeem = await redeemCompanyJoinCode(normalizedJoinCode);
+                    if (redeem.ok) {
+                        clearPendingAcademyJoinCode();
+                        academyLinkedOnSignup = true;
+                    } else {
+                        setPendingAcademyJoinCode(normalizedJoinCode);
+                        logger.warn('Resgate do código no cadastro falhou; pendente para o login', 'LoginPage', {
+                            error: redeem.error,
+                        });
+                    }
+                } else {
+                    setPendingAcademyJoinCode(normalizedJoinCode);
+                }
+            }
+
+            // Mensagem de sucesso com instruções claras (sem afirmar plano se apply falhou)
             let successMessage = `Conta criada com sucesso!`;
+            if (signupUiContext === 'student_first' && normalizedJoinCode) {
+                const pending = getPendingAcademyJoinCode();
+                if (academyLinkedOnSignup && !pending) {
+                    const academyLabel = signupJoinAcademyHint ? ` (${signupJoinAcademyHint})` : '';
+                    successMessage += `\n\nAcademia vinculada${academyLabel}.`;
+                } else if (needsEmailConfirmation) {
+                    successMessage += `\n\nApós confirmar o e-mail e entrar, o código da academia será aplicado automaticamente.`;
+                } else {
+                    successMessage += `\n\nFaça login para concluir o vínculo com a academia.`;
+                }
+            }
             if (needsEmailConfirmation) {
                 successMessage += `\n\n📧 Verifique sua caixa de entrada e confirme o email antes de fazer login.`;
                 successMessage += `\n\nApós confirmar, use o email "${sanitizedEmail}" para fazer login.`;
@@ -784,25 +820,26 @@ const LoginPage: React.FC = () => {
             }
             
             setSignupSuccess(successMessage);
-            showSuccess(needsEmailConfirmation 
-                ? 'Conta criada! Verifique seu email para confirmar antes de fazer login.'
-                : `Conta criada com sucesso! Use o email "${sanitizedEmail}" para fazer login.`
-            );
+                showSuccess(needsEmailConfirmation 
+                    ? 'Conta criada! Verifique seu email para confirmar antes de fazer login.'
+                    : `Conta criada com sucesso! Use o email "${sanitizedEmail}" para fazer login.`
+                );
 
             // Limpar formulário
             setSignupName('');
             setSignupEmail('');
             setSignupPassword('');
             setSignupConfirmPassword('');
-            setSignupCouponCode('');
-            setCouponValidated(false);
-            setValidatedCouponPlan(null);
+            setSignupJoinCode('');
+            setSignupJoinAcademyHint(null);
 
-            // Fechar modal e voltar para login após 2 segundos
+            // Fechar modal (mais tempo se precisar confirmar e-mail)
+            const closeDelayMs = needsEmailConfirmation ? 12000 : 2500;
             setTimeout(() => {
                 setShowSignup(false);
+                setSignupUiContext(null);
                 setSignupSuccess(null);
-            }, 2000);
+            }, closeDelayMs);
         } catch (err: unknown) {
             const errorMessage = err instanceof Error ? err.message : 'Erro ao criar conta. Tente novamente.';
             setSignupError(errorMessage);
@@ -831,8 +868,11 @@ const LoginPage: React.FC = () => {
                 return;
             }
 
-            // Backdoor de desenvolvedor: acesso total com usuário/senha fixos
-            // Aceita "dev", "dev123" ou "Desenvolvedor" como username, sempre com senha "dev123"
+            /**
+             * Demo local (IndexedDB): credencial legada dev/dev123.
+             * NÃO concede platform_developer — privilégios vêm de get_platform_authorization_context (021-A).
+             * Mantida para fluxos offline/demonstração sem Supabase.
+             */
             if ((sanitizedUsername === 'dev' || sanitizedUsername === 'dev123' || sanitizedUsername === 'Desenvolvedor') && sanitizedPassword === 'dev123') {
                 // Importante: encerrar qualquer sessão Supabase anterior (ex.: Paulo) para não sobrescrever o usuário dev
                 try {
@@ -841,6 +881,8 @@ const LoginPage: React.FC = () => {
                 } catch (signOutError) {
                     logger.warn('Não foi possível fazer signOut do Supabase ao entrar como desenvolvedor', 'LoginPage', signOutError);
                 }
+                const { clearStudentAiLocalUiState } = await import('../services/studentAiLocalUi');
+                clearStudentAiLocalUiState();
 
                 const devUser = {
                     id: 'dev123',
@@ -860,7 +902,7 @@ const LoginPage: React.FC = () => {
                     subscription: 'free' as const,
                     planType: 'free' as const,
                     subscriptionStatus: 'active' as const,
-                    gymRole: 'admin' as const,
+                    gymRole: 'student' as const,
                 };
 
                 // Limpar sessão anterior e salvar nova
@@ -870,51 +912,12 @@ const LoginPage: React.FC = () => {
                 await saveUser(devUser as any);
                 await saveLoginSession(devUser.username);
                 setUser(devUser as any);
-                showSuccess('Login como Desenvolvedor realizado com sucesso!');
+                showSuccess('Login demo local realizado. Privilégios administrativos exigem sessão Supabase e papel na plataforma.');
                 setTimeout(() => {
-                    window.location.hash = '#/admin-dashboard';
+                    window.location.hash = '#/';
                 }, 1000);
                 setIsLoading(false);
                 return;
-            }
-
-            // Tratamento especial para Administrador: garantir que o login funcione corretamente
-            if (sanitizedUsername === 'Administrador' || sanitizedUsername.toLowerCase() === 'administrador') {
-                // Encerrar qualquer sessão Supabase anterior para evitar conflitos
-                try {
-                    const supabase = getSupabaseClient();
-                    await supabase.auth.signOut();
-                } catch (signOutError) {
-                    logger.warn('Não foi possível fazer signOut do Supabase ao entrar como Administrador', 'LoginPage', signOutError);
-                }
-
-                // Tentar buscar o usuário Administrador no banco local primeiro
-                const adminUser = await getUserByUsername('Administrador');
-                if (adminUser) {
-                    // Verificar senha
-                    const { loginUser } = await import('../services/databaseService');
-                    const credentials: LoginCredentials = { 
-                        username: 'Administrador', 
-                        password: sanitizedPassword 
-                    };
-                    const loggedInAdmin = await loginUser(credentials);
-                    
-                    if (loggedInAdmin) {
-                        // Limpar sessão anterior e salvar nova
-                        const { clearLoginSession } = await import('../services/databaseService');
-                        await clearLoginSession();
-                        await saveLoginSession('Administrador');
-                        await new Promise(resolve => setTimeout(resolve, 100));
-                        setUser(loggedInAdmin);
-                        showSuccess('Login como Administrador realizado com sucesso!');
-                        setTimeout(() => {
-                            window.location.hash = '#/';
-                        }, 1000);
-                        setIsLoading(false);
-                        return;
-                    }
-                }
-                // Se não encontrou ou senha incorreta, continuar com fluxo normal
             }
 
             let user: any = null;
@@ -993,11 +996,18 @@ const LoginPage: React.FC = () => {
                 }
                 
                 // Tentar múltiplas variações de email
+                const isBootstrapAdminAlias =
+                    sanitizedUsername === 'Administrador' ||
+                    sanitizedUsername.toLowerCase() === 'administrador' ||
+                    sanitizedUsername === 'admin123';
+
                 emailAttempts = [
                     // PRIORIDADE 1: Email da tabela users (se encontrado) ou input se parece email
                     emailFromDB || (sanitizedUsername.includes('@') ? sanitizedUsername : null),
                     // PRIORIDADE 2: Se username parece email, usar diretamente (já incluído acima se emailFromDB não existe)
                     sanitizedUsername.includes('@') && !emailFromDB ? sanitizedUsername : null,
+                    // Bootstrap super admin (Hosted) — antes de administrador@fitcoach.ia
+                    isBootstrapAdminAlias ? 'admin123@fitcoach.ia' : null,
                     // PRIORIDADE 3: Tentar username@fitcoach.ia (padrão usado no cadastro) - apenas se não parece email
                     !sanitizedUsername.includes('@') ? `${sanitizedUsername}@fitcoach.ia` : null,
                     // PRIORIDADE 4: Username direto (pode funcionar se email = username) - apenas se não parece email
@@ -1179,7 +1189,7 @@ const LoginPage: React.FC = () => {
                                         errorMsg.toLowerCase().includes('invalid credentials');
                                     
                                     if (userNotFound) {
-                                        detailedError = `Usuário não encontrado ou credenciais inválidas.\n\nErro do Supabase: ${specificError}\n\nVerifique:\n• Se o email "${email}" está correto\n• Se você completou o cadastro\n• Se a senha está correta\n• Se o email foi confirmado (verifique sua caixa de entrada)`;
+                                        detailedError = `Não foi possível entrar.\n\nErro do Supabase: ${specificError}\n\nCom confirmação de e-mail ativa, abra o link no e-mail antes do primeiro login.\n\nVerifique:\n• Caixa de entrada e spam (Supabase)\n• E-mail "${email}" e senha corretos\n• Após confirmar, entre em ${window.location.origin} (mesmo site do cadastro)\n• Código da academia: aplicado no login ou em Vincular à academia`;
                                     }
                                     
                                     throw new Error(detailedError);
@@ -1328,13 +1338,28 @@ const LoginPage: React.FC = () => {
                 
                 // Se ainda não conseguiu, tentar login local (IndexedDB)
                 if (!user) {
+                    const localUsername =
+                        sanitizedUsername === 'admin123' ||
+                        sanitizedUsername.toLowerCase() === 'administrador'
+                            ? 'Administrador'
+                            : sanitizedUsername;
                     const credentials: LoginCredentials = { 
-                        username: sanitizedUsername, 
-                        password: sanitizedPassword 
+                        username: localUsername,
+                        password: sanitizedPassword,
                     };
                     user = await loginUser(credentials);
                     if (user) {
                         loginMethod = 'local';
+                        try {
+                            const supabase = getSupabaseClient();
+                            await supabase.auth.signOut();
+                        } catch {
+                            /* sessão cloud anterior não deve misturar com demo local */
+                        }
+                        const { clearStudentAiLocalUiState: clearAiUi } = await import(
+                            '../services/studentAiLocalUi'
+                        );
+                        clearAiUi();
                     }
                 }
             }
@@ -1371,6 +1396,8 @@ const LoginPage: React.FC = () => {
                 const usernameToSave = user.username || sanitizedUsername;
                 
                 // Limpar sessão anterior para evitar conflitos
+                const { clearStudentAiLocalUiState } = await import('../services/studentAiLocalUi');
+                clearStudentAiLocalUiState();
                 const { clearLoginSession } = await import('../services/databaseService');
                 await clearLoginSession();
                 
@@ -1386,26 +1413,52 @@ const LoginPage: React.FC = () => {
                 // Atualizar contexto do usuário com o usuário do login
                 setUser(user);
                 
-                // Forçar recarregamento do usuário do banco para garantir consistência
-                // Usar o username exato que foi usado no login
+                if (loginMethod === 'local') {
                 try {
                     const reloadedUser = await getUserByUsername(usernameToSave);
-                    if (reloadedUser && (reloadedUser.username === usernameToSave || reloadedUser.nome === usernameToSave)) {
-                        // Verificar se é realmente o usuário correto
+                        if (
+                            reloadedUser &&
+                            (reloadedUser.username === usernameToSave || reloadedUser.nome === usernameToSave)
+                        ) {
                         setUser(reloadedUser);
-                        logger.info(`Usuário recarregado após login: ${usernameToSave}`, 'LoginPage');
-                    } else {
-                        // Se não encontrou ou não corresponde, usar o usuário do login
-                        logger.warn(`Usuário recarregado não corresponde ao login esperado. Usando usuário do login.`, 'LoginPage');
+                            logger.info(`Usuário local recarregado após login: ${usernameToSave}`, 'LoginPage');
                     }
                 } catch (reloadError) {
-                    // Se falhar ao recarregar, usar o usuário do login
-                    logger.warn('Erro ao recarregar usuário após login', 'LoginPage', reloadError);
+                        logger.warn('Erro ao recarregar usuário local após login', 'LoginPage', reloadError);
+                    }
                 }
                 
                 const successMsg = 'Login realizado com sucesso!';
                 setSuccess(successMsg);
                 showSuccess(successMsg);
+
+                let joinRedeemFailed = false;
+                if (loginMethod === 'supabase') {
+                    const pendingJoin = getPendingAcademyJoinCode();
+                    if (pendingJoin) {
+                        const redeem = await redeemCompanyJoinCode(pendingJoin);
+                        if (redeem.ok) {
+                            clearPendingAcademyJoinCode();
+                            showSuccess('Vínculo com a academia confirmado!');
+                            try {
+                                const supabase = getSupabaseClient();
+                                const { data: auth } = await supabase.auth.getUser();
+                                if (auth.user?.id) {
+                                    const refreshed = await getUserFromSupabase(auth.user.id);
+                                    if (refreshed) {
+                                        setUser(refreshed);
+                                        Object.assign(user, refreshed);
+                                    }
+                                }
+                            } catch (refreshErr) {
+                                logger.warn('Perfil após resgate do código', 'LoginPage', refreshErr);
+                            }
+                        } else {
+                            joinRedeemFailed = true;
+                            showError(mapJoinCodeError(redeem.error));
+                        }
+                    }
+                }
                 
                 // Verificar se é aluno e se já respondeu a enquete
                 // O flag da enquete é específico por usuário (username)
@@ -1434,19 +1487,81 @@ const LoginPage: React.FC = () => {
                 if (accountType === 'USER_PERSONAL') {
                     redirectPath = '#/analysis';
                 } else {
-                    // Verificar se usuário não respondeu a enquete (para alunos e usuários B2C)
-                    // A enquete deve aparecer para:
-                    // 1. Alunos (gymRole === 'student')
-                    // 2. Usuários B2C (accountType === 'USER_B2C' e sem gymRole)
-                    const shouldShowSurvey = !hasAnsweredSurvey && (
-                        user.gymRole === 'student' || 
-                        (accountType === 'USER_B2C' && !user.gymRole)
-                    );
-                    
-                    if (shouldShowSurvey) {
-                        redirectPath = '#/welcome-survey';
+                    let pendingCompanyClaim = false;
+                    if (loginMethod === 'supabase') {
+                      const claimHint = await fetchPendingCompanyAdminClaimHint();
+                      pendingCompanyClaim = claimHint.needsClaim;
+                    }
+
+                    let staffHomeFromResolver: string | null = null;
+                    if (loginMethod === 'supabase' && !joinRedeemFailed) {
+                      try {
+                        const { refreshAuthorizationSnapshot } = await import('../auth/authorizationService');
+                        const { resolveHomeDestination } = await import('../auth/homeResolver');
+                        const { HOME_RESOLVER_PATHS } = await import('../auth/homeResolverTypes');
+                        const snap = await refreshAuthorizationSnapshot({ profile: user });
+                        const home = resolveHomeDestination({ snapshot: snap, loading: false });
+                        const staffTargets = new Set<string>([
+                          HOME_RESOLVER_PATHS.platformMaster,
+                          HOME_RESOLVER_PATHS.platformTechnical,
+                          HOME_RESOLVER_PATHS.gymAdmin,
+                          HOME_RESOLVER_PATHS.personal,
+                          HOME_RESOLVER_PATHS.trainer,
+                          HOME_RESOLVER_PATHS.reception,
+                        ]);
+                        if (home.status === 'resolved' && staffTargets.has(home.path)) {
+                          staffHomeFromResolver = `#${home.path}`;
+                        }
+                      } catch (homeErr) {
+                        logger.warn('Destino pós-login via homeResolver', 'LoginPage', homeErr);
+                      }
+                    }
+
+                    if (staffHomeFromResolver) {
+                      redirectPath = staffHomeFromResolver;
+                    } else if (pendingCompanyClaim) {
+                      redirectPath = '#/claim-academy';
                     } else {
-                        redirectPath = '#/';
+                      let platformHint: {
+                        isPlatformSuperAdmin?: boolean;
+                        isPlatformDeveloper?: boolean;
+                        pendingCompanyAdminClaim?: boolean;
+                      } = { pendingCompanyAdminClaim: pendingCompanyClaim };
+
+                      if (loginMethod === 'supabase') {
+                        try {
+                          const supabase = getSupabaseClient();
+                          const { data: ctx } = await supabase.rpc(
+                            'get_platform_authorization_context',
+                          );
+                          if (ctx && typeof ctx === 'object' && (ctx as { ok?: boolean }).ok) {
+                            platformHint = {
+                              ...platformHint,
+                              isPlatformSuperAdmin: Boolean(
+                                (ctx as { is_platform_super_admin?: boolean }).is_platform_super_admin,
+                              ),
+                              isPlatformDeveloper: Boolean(
+                                (ctx as { is_platform_developer?: boolean }).is_platform_developer,
+                              ),
+                            };
+                          }
+                        } catch (platformCtxError) {
+                          logger.warn(
+                            'Não foi possível ler contexto de plataforma pós-login',
+                            'LoginPage',
+                            platformCtxError,
+                          );
+                        }
+                      }
+
+                      const shouldShowSurvey =
+                        !hasAnsweredSurvey && shouldPromptWelcomeSurvey(user, platformHint);
+
+                      if (joinRedeemFailed) {
+                          redirectPath = '#/academy-join';
+                    } else {
+                          redirectPath = shouldShowSurvey ? '#/welcome-survey' : '#/';
+                      }
                     }
                 }
                 
@@ -1547,209 +1662,183 @@ const LoginPage: React.FC = () => {
     };
 
 
-    return (
-        <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-800 py-12 px-4 sm:px-6 lg:px-8 relative overflow-y-auto">
-            {/* Logo de fundo suave */}
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0">
-                <img
-                    src="/icons/play_store_512.png"
-                    alt="Logo FitCoach.IA"
-                    className="select-none opacity-25 dark:opacity-15 w-[280px] h-[280px] sm:w-[360px] sm:h-[360px] object-contain"
-                />
-            </div>
-
-            <div className="max-w-md w-full space-y-8 relative z-10">
-                {/* Header */}
-                <div className="text-center">
-                    <h1 className="text-4xl font-extrabold">
-                        <span className="text-primary-600">FitCoach</span>
-                        <span className="text-slate-800 dark:text-slate-200">.IA</span>
-                    </h1>
-                    <h2 className="mt-6 text-3xl font-bold text-slate-900 dark:text-white">
-                        Bem-vindo
-                    </h2>
-                    <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                        Primeiro acesso? Use seu <span className="font-semibold">código de convite</span>. Já tem conta? Faça login abaixo.
-                    </p>
-                </div>
-
-                <Card className="overflow-visible">
-                    <div className="p-6 pb-8">
-                        {/* Logo centralizada e Theme toggle - inside card, top */}
-                        <div className="flex items-center justify-center mb-6 relative">
-                            <img
-                                src="/icons/play_store_512.png"
-                                alt="Logo FitCoach.IA"
-                                className="h-16 w-auto object-contain sm:h-20"
-                                onError={(e) => {
-                                    // Garantir que sempre use uma imagem, nunca vídeo
-                                    const target = e.target as HTMLImageElement;
-                                    if (target.src !== '/icons/favicon.svg') {
-                                        target.src = '/icons/favicon.svg';
-                                    }
-                                }}
-                            />
-                            <button
-                                onClick={handleToggleTheme}
-                                className="absolute right-0 p-2 rounded-md text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors group"
-                                aria-label={`Alternar tema (${getThemeLabel()})`}
-                                title={`Tema: ${getThemeLabel()}`}
-                            >
-                                {getThemeIcon()}
-                                <span className="absolute bottom-full right-0 mb-2 px-2 py-1 text-xs text-white bg-slate-900 dark:bg-slate-700 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none">
-                                    {getThemeLabel()}
-                                </span>
-                            </button>
-                        </div>
-
-
-                        {/* Mensagens */}
-                        {error && (
-                            <Alert type="error" title="Erro" className="mb-4">
-                                {error}
-                            </Alert>
-                        )}
-                        {success && (
-                            <Alert type="success" title="Sucesso" className="mb-4">
-                                {success}
-                            </Alert>
-                        )}
-
-                        {/* Bloco: Primeiro acesso */}
-                        <div className="mb-6 p-4 rounded-lg border border-dashed border-slate-300/70 dark:border-slate-600/70 bg-slate-100/50 dark:bg-slate-800/60">
-                            <p className="text-sm font-semibold text-primary-800 dark:text-primary-300 mb-3">
-                                Primeiro acesso?
-                            </p>
-                            <div className="space-y-2">
-                                <Button
-                                    type="button"
-                                    onClick={() => {
-                                        // Resetar estados antes de abrir
-                                        setSignupStep(2); // Ir direto para o formulário de cadastro
-                                        setTesteComIA(null); // Resetar escolha de teste
-                                        setSignupCouponCode(''); // Limpar código
-                                        setCouponValidated(false); // Resetar validação
-                                        setValidatedCouponPlan(null);
+    const openSignupModal = () => {
+        setSignupUiContext('student_first');
+        setSignupStep(2);
+        setTesteComIA(false);
                                         setSignupError(null);
                                         setSignupSuccess(null);
-                                        // Abrir modal após definir estados
+        setSignupJoinAcademyHint(null);
                                         setShowSignup(true);
-                                    }}
+    };
+
+    const setSignupMode = (mode: 'student_first' | 'admin_register') => {
+        setSignupUiContext(mode);
+        setSignupError(null);
+        setSignupSuccess(null);
+        if (mode === 'student_first') {
+            setTesteComIA(false);
+        } else {
+            setTesteComIA(null);
+            setSignupJoinAcademyHint(null);
+        }
+    };
+
+    return (
+        <>
+            <LoginScreen
+                username={username}
+                password={password}
+                showPassword={showPassword}
+                isLoading={isLoading}
+                error={error}
+                success={success}
+                inviteError={inviteError}
+                themeToggleLabel={getThemeLabel()}
+                themeToggleIcon={getThemeIcon()}
+                onUsernameChange={setUsername}
+                onPasswordChange={setPassword}
+                onToggleShowPassword={() => setShowPassword((v) => !v)}
+                onSubmitLogin={handleLogin}
+                onForgotPassword={() => setShowForgotPassword(true)}
+                onOpenSignup={openSignupModal}
+                onToggleTheme={handleToggleTheme}
+            />
+
+            {/* Modal: nova senha após link do e-mail Supabase (recovery) */}
+            {showSupabaseRecoveryModal && (
+                <div
+                    className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4"
+                    aria-modal="true"
+                    data-testid="login-supabase-recovery-modal"
+                >
+                    <Card className="w-full max-w-md max-h-[95vh] overflow-y-auto animate-fade-in-up">
+                        <div className="p-3 sm:p-4 flex justify-between items-center border-b border-slate-200 dark:border-slate-700 sticky top-0 bg-white dark:bg-slate-800 z-10">
+                            <h2 className="text-base sm:text-lg font-bold flex items-center gap-2 truncate pr-2">
+                                <KeyIcon className="w-5 h-5 text-primary-600 shrink-0" aria-hidden />
+                                Definir nova senha
+                            </h2>
+                            <button
+                                type="button"
+                                onClick={closeSupabaseRecoveryModal}
+                                className="p-1 sm:p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 flex-shrink-0"
+                                aria-label="Fechar"
+                            >
+                                <XIcon className="w-5 h-5 sm:w-6 sm:h-6 text-slate-500" />
+                            </button>
+                        </div>
+                        <div className="p-4 sm:p-6">
+                            <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
+                                Você abriu o link de recuperação do e-mail. Escolha uma nova senha para sua conta
+                                (login com e-mail no Supabase).
+                            </p>
+
+                            {supabaseRecoveryError && (
+                                <Alert type="error" title="Erro" className="mb-4">
+                                    {supabaseRecoveryError}
+                                </Alert>
+                            )}
+                            {supabaseRecoverySuccess && (
+                                <Alert type="success" title="Sucesso" className="mb-4">
+                                    {supabaseRecoverySuccess}
+                                </Alert>
+                            )}
+
+                            <form onSubmit={handleSupabasePasswordRecovery} className="space-y-4">
+                                <div>
+                                    <label
+                                        htmlFor="supabaseNewPassword"
+                                        className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+                                    >
+                                        Nova senha *
+                                    </label>
+                                    <div className="relative">
+                                        <input
+                                            id="supabaseNewPassword"
+                                            type={showNewPassword ? 'text' : 'password'}
+                                            value={newPassword}
+                                            onChange={(e) => setNewPassword(e.target.value)}
+                                            className="w-full px-3 py-2 pr-10 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500"
+                                            placeholder="••••••••"
+                                            required
+                                            minLength={6}
+                                            autoComplete="new-password"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowNewPassword(!showNewPassword)}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400"
+                                            aria-label={showNewPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                                        >
+                                            {showNewPassword ? (
+                                                <EyeSlashIcon className="w-5 h-5" />
+                                            ) : (
+                                                <EyeIcon className="w-5 h-5" />
+                                            )}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label
+                                        htmlFor="supabaseConfirmNewPassword"
+                                        className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+                                    >
+                                        Confirmar nova senha *
+                                    </label>
+                                    <div className="relative">
+                                        <input
+                                            id="supabaseConfirmNewPassword"
+                                            type={showConfirmNewPassword ? 'text' : 'password'}
+                                            value={confirmNewPassword}
+                                            onChange={(e) => setConfirmNewPassword(e.target.value)}
+                                            className="w-full px-3 py-2 pr-10 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500"
+                                            placeholder="••••••••"
+                                            required
+                                            minLength={6}
+                                            autoComplete="new-password"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowConfirmNewPassword(!showConfirmNewPassword)}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400"
+                                            aria-label={showConfirmNewPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                                        >
+                                            {showConfirmNewPassword ? (
+                                                <EyeSlashIcon className="w-5 h-5" />
+                                            ) : (
+                                                <EyeIcon className="w-5 h-5" />
+                                            )}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <Button
+                                    type="submit"
                                     variant="primary"
                                     className="w-full"
+                                    disabled={isUpdatingSupabasePassword}
                                 >
-                                    Criar Conta
+                                    {isUpdatingSupabasePassword ? 'Salvando...' : 'Salvar nova senha'}
                                 </Button>
-                                <Button
-                                    type="button"
-                                    onClick={() => {
-                                        setShowSignup(true);
-                                        setSignupStep(1);
-                                    }}
-                                    variant="secondary"
-                                    className="w-full"
-                                >
-                                    Tenho Código de Convite
-                                </Button>
-                            </div>
-                            <p className="text-xs text-slate-700 dark:text-slate-300 mt-3 mb-2 leading-relaxed break-words">
-                                Crie sua conta para testar o app. Se você recebeu um código da sua academia, use o botão acima.
-                            </p>
-                            {/* NOVO MODELO: Trial removido - modo demo será ativado automaticamente para novos usuários não vinculados a academias */}
-                            {/* Mensagem informativa para alunos que vêm via convite */}
-                            {inviteInfo && inviteInfo.invitedRole === 'student' && (
-                                <p className="mt-3 text-xs text-slate-600 dark:text-slate-400 text-center">
-                                    Você foi convidado pela sua academia. Use o código de convite acima para criar sua conta.
-                                </p>
-                            )}
+                            </form>
                         </div>
+                    </Card>
+                </div>
+            )}
 
-                        {/* Formulário: Já tenho conta */}
-                        <p className="mb-3 text-sm font-semibold text-slate-800 dark:text-slate-200">
-                            Já tenho conta
-                        </p>
-                        <form onSubmit={handleLogin} className="space-y-4">
-
-                            <div>
-                                <label htmlFor="username" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                                    Nome *
-                                </label>
-                                <input
-                                    id="username"
-                                    type="text"
-                                    value={username}
-                                    onChange={(e) => setUsername(e.target.value)}
-                                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                    placeholder="Seu nome"
-                                    required
-                                    autoComplete="username"
-                                />
-                            </div>
-
-                            <div>
-                                <label htmlFor="password" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                                    Senha *
-                                </label>
-                                <div className="relative">
-                                    <input
-                                        id="password"
-                                        type={showPassword ? "text" : "password"}
-                                        value={password}
-                                        onChange={(e) => setPassword(e.target.value)}
-                                        className="w-full px-3 py-2 pr-10 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                        placeholder="••••••••"
-                                        required
-                                        autoComplete="current-password"
-                                        minLength={6}
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowPassword(!showPassword)}
-                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300 focus:outline-none"
-                                        aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
-                                    >
-                                        {showPassword ? (
-                                            <EyeSlashIcon className="w-5 h-5" />
-                                        ) : (
-                                            <EyeIcon className="w-5 h-5" />
-                                        )}
-                                    </button>
-                                </div>
-                            </div>
-
-                            <Button
-                                type="submit"
-                                variant="primary"
-                                className="w-full"
-                                disabled={isLoading}
-                            >
-                                {isLoading ? 'Processando...' : 'Entrar'}
-                            </Button>
-                        </form>
-
-                        {/* Footer */}
-                        <div className="mt-6">
-                            <div className="flex justify-end">
-                                <button
-                                    type="button"
-                                    onClick={() => setShowForgotPassword(true)}
-                                    className="text-sm text-slate-600 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300"
-                                >
-                                    🔑 Esqueci a senha
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </Card>
-            </div>
-
-            {/* Modal Esqueci a Senha */}
+            {/* Modal Esqueci a Senha (contas locais / username) */}
             {showForgotPassword && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4" aria-modal="true">
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4"
+                    aria-modal="true"
+                    data-testid="login-forgot-modal"
+                >
                     <Card className="w-full max-w-md max-h-[95vh] sm:max-h-[90vh] overflow-y-auto animate-fade-in-up">
                         <div className="p-3 sm:p-4 flex justify-between items-center border-b border-slate-200 dark:border-slate-700 sticky top-0 bg-white dark:bg-slate-800 z-10">
                             <h2 className="text-base sm:text-lg font-bold flex items-center gap-2 truncate pr-2">
-                                🔑 Redefinir Senha
+                                <KeyIcon className="w-5 h-5 text-primary-600 shrink-0" aria-hidden />
+                                Redefinir senha
                             </h2>
                             <button
                                 type="button"
@@ -1904,28 +1993,27 @@ const LoginPage: React.FC = () => {
             <Card className="w-full max-w-md max-h-[95vh] sm:max-h-[90vh] overflow-y-auto animate-fade-in-up">
             <div className="p-3 sm:p-4 flex justify-between items-center border-b border-slate-200 dark:border-slate-700 sticky top-0 bg-white dark:bg-slate-800 z-10">
                             <h2 className="text-base sm:text-lg font-bold flex items-center gap-2 truncate pr-2">
-                                ✨ Criar Conta {signupStep === 1 ? '(Código opcional)' : ''}
+                                {signupUiContext === 'student_first'
+                                    ? 'Primeiro acesso — criar conta'
+                                    : signupUiContext === 'admin_register'
+                                      ? 'Criar conta profissional'
+                                      : 'Criar conta'}
                             </h2>
                             <button
                             type="button"
                             onClick={() => {
                             setShowSignup(false);
-                            setSignupStep(1);
+                            setSignupUiContext(null);
+                            setSignupStep(2);
                             setSignupName('');
                             setSignupEmail('');
                             setSignupPassword('');
                             setSignupConfirmPassword('');
-                            setSignupCouponCode('');
+                            setSignupJoinCode('');
+                            setSignupJoinAcademyHint(null);
                             setTesteComIA(null);
-                            setCouponValidated(false);
-                            setValidatedCouponPlan(null);
-                            setSignupError(null);
                             setSignupError(null);
                             setSignupSuccess(null);
-                            setCouponValidated(false);
-                            setValidatedCouponPlan(null);
-                            setTesteComIA(null);
-                            setSignupStep(1);
                                 }}
                                 className="p-1 sm:p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 flex-shrink-0"
                                 aria-label="Fechar"
@@ -1933,22 +2021,40 @@ const LoginPage: React.FC = () => {
                                 <XIcon className="w-5 h-5 sm:w-6 sm:h-6 text-slate-500" />
                             </button>
                         </div>
-                        {/* Logo do sistema no topo da modal de código de convite */}
-                        <div className="flex justify-center mt-4">
-                            <img
-                                src="/icons/play_store_512.png"
-                                alt="Logo FitCoach.IA"
-                                className="h-16 w-auto object-contain sm:h-20"
-                                onError={(e) => {
-                                    // Garantir que sempre use uma imagem, nunca vídeo
-                                    const target = e.target as HTMLImageElement;
-                                    if (target.src !== '/icons/favicon.svg') {
-                                        target.src = '/icons/favicon.svg';
-                                    }
-                                }}
-                            />
-                        </div>
                         <div className="p-4 sm:p-6">
+                            <div
+                                className="flex rounded-lg border border-slate-200 dark:border-slate-600 p-1 mb-4 gap-1"
+                                role="tablist"
+                                aria-label="Tipo de cadastro"
+                            >
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={signupUiContext === 'student_first'}
+                                    className={`flex-1 text-xs sm:text-sm font-medium rounded-md px-2 py-2.5 transition-colors ${
+                                        signupUiContext === 'student_first'
+                                            ? 'bg-primary-600 text-white shadow-sm'
+                                            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                    }`}
+                                    onClick={() => setSignupMode('student_first')}
+                                >
+                                    Sou aluno (código)
+                                </button>
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={signupUiContext === 'admin_register'}
+                                    className={`flex-1 text-xs sm:text-sm font-medium rounded-md px-2 py-2.5 transition-colors ${
+                                        signupUiContext === 'admin_register'
+                                            ? 'bg-primary-600 text-white shadow-sm'
+                                            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                    }`}
+                                    onClick={() => setSignupMode('admin_register')}
+                                >
+                                    Academia / profissional
+                                </button>
+                            </div>
+
                             {signupError && (
                                 <Alert type="error" title="Erro" className="mb-4">
                                     {signupError}
@@ -1960,121 +2066,52 @@ const LoginPage: React.FC = () => {
                                 </Alert>
                             )}
 
-                            {/* Etapa 1: Inserir Código de Convite (Opcional) */}
-                            {signupStep === 1 && (
-                                <div className="space-y-4">
-                                    <p className="text-sm text-slate-600 dark:text-slate-400">
-                                        Se você recebeu um código de convite ou código mestre, insira abaixo. Caso contrário, você pode pular esta etapa e criar uma conta gratuita.
-                                    </p>
-                                    <form onSubmit={(e) => { e.preventDefault(); if (signupCouponCode.trim()) handleValidateCoupon(); }} className="space-y-4">
-                                        <div>
-                                            <label htmlFor="couponCode" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                                                Código de Convite ou Código Mestre (Opcional)
-                                            </label>
-                                            <div className="flex gap-2">
-                                                <input
-                                                    id="couponCode"
-                                                    type="text"
-                                                    value={signupCouponCode}
-                                                    onChange={(e) => {
-                                                        setSignupCouponCode(e.target.value.toUpperCase());
-                                                        setCouponValidated(false);
-                                                        setValidatedCouponPlan(null);
-                                                        setSignupError(null);
-                                                    }}
-                                                    className="flex-1 px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                                    placeholder="Ex: ACADEMIA-VIP (opcional)"
-                                                    autoComplete="off"
-                                                />
-                                                {signupCouponCode.trim() && (
-                                                    <Button
-                                                        type="submit"
-                                                        variant="primary"
-                                                    >
-                                                        Validar
-                                                    </Button>
-                                                )}
-                                            </div>
-                                            {couponValidated && validatedCouponPlan && (
-                                                <p className="mt-1 text-xs text-emerald-600 dark:text-emerald-400">
-                                                    ✓ Código válido! Plano: {validatedCouponPlan}
-                                                </p>
-                                            )}
-                                        </div>
-                                    </form>
-                                    <div className="flex gap-2">
-                                        <Button
-                                            type="button"
-                                            variant="primary"
-                                            onClick={() => setSignupStep(2)}
-                                            className="flex-1"
-                                        >
-                                            Continuar sem código
-                                        </Button>
-                                        {signupCouponCode.trim() && couponValidated && (
-                                            <Button
-                                                type="button"
-                                                variant="primary"
-                                                onClick={() => setSignupStep(2)}
-                                                className="flex-1"
-                                            >
-                                                Continuar com código
-                                            </Button>
-                                        )}
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* Etapa 2: Criar Conta (E-mail e Senha) */}
                             {signupStep === 2 && (
                                 <form onSubmit={handleSignup} className="space-y-4">
-                                    {/* Mensagem de código validado (se houver) */}
-                                    {signupCouponCode.trim() && couponValidated && (
-                                        <div className="mb-2 p-2 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg">
-                                            <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                                                ✓ Código de convite validado: <span className="font-medium">{signupCouponCode}</span>
-                                            </p>
-                                            {validatedCouponPlan && (
-                                                <p className="text-xs text-emerald-600 dark:text-emerald-400 mt-1">
-                                                    Plano liberado: {validatedCouponPlan}
+                                    {signupUiContext === 'student_first' && (
+                                        <p className="text-sm text-slate-600 dark:text-slate-400 rounded-lg border border-[var(--border)] bg-[var(--muted)]/50 p-3 leading-relaxed">
+                                            Informe o <strong>código da academia</strong>, e-mail e senha. O código não substitui sua senha de login.
+                                        </p>
+                                    )}
+                                    {signupUiContext === 'admin_register' && (
+                                        <p className="text-sm text-slate-600 dark:text-slate-400 rounded-lg border border-[var(--border)] bg-[var(--muted)]/50 p-3 leading-relaxed">
+                                            Para donos de academia, personal e equipe. Se você é <strong>aluno</strong>, use a aba{' '}
+                                            <button
+                                                type="button"
+                                                className="text-primary-600 dark:text-primary-400 underline font-medium"
+                                                onClick={() => setSignupMode('student_first')}
+                                            >
+                                                Sou aluno (código)
+                                            </button>
+                                            .
+                                        </p>
+                                    )}
+                                    {signupUiContext === 'student_first' && (
+                                        <div>
+                                        <label htmlFor="signupJoinCode" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                                            Código da academia *
+                                            </label>
+                                                <input
+                                            id="signupJoinCode"
+                                                    type="text"
+                                            value={signupJoinCode}
+                                                    onChange={(e) => {
+                                                setSignupJoinCode(e.target.value.toUpperCase());
+                                                setSignupJoinAcademyHint(null);
+                                            }}
+                                            className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 uppercase tracking-wide"
+                                            placeholder="Ex.: ACADEMIATESTE"
+                                            required
+                                                    autoComplete="off"
+                                            spellCheck={false}
+                                        />
+                                        {signupJoinAcademyHint && (
+                                                <p className="mt-1 text-xs text-emerald-600 dark:text-emerald-400">
+                                                Academia: {signupJoinAcademyHint}
                                                 </p>
                                             )}
-                                        </div>
-                                    )}
-
-                                    {/* Campo opcional de código (se não foi validado ainda) */}
-                                    {!couponValidated && (
-                                        <div className="mb-4 p-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg">
-                                            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-2">
-                                                Tem um código de convite? (Opcional)
-                                            </label>
-                                            <div className="flex gap-2">
-                                                <input
-                                                    type="text"
-                                                    value={signupCouponCode}
-                                                    onChange={(e) => setSignupCouponCode(e.target.value)}
-                                                    className="flex-1 px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                                    placeholder="Ex: ACADEMIA-VIP"
-                                                />
-                                            {signupCouponCode.trim() && (
-                                                <Button
-                                                    type="button"
-                                                    variant="secondary"
-                                                    size="sm"
-                                                    onClick={(e) => {
-                                                        e.preventDefault();
-                                                        handleValidateCoupon();
-                                                    }}
-                                                >
-                                                    Validar
-                                                </Button>
-                                            )}
-                                        </div>
-                                        {signupError && signupCouponCode.trim() && (
-                                            <p className="text-xs text-red-600 dark:text-red-400 mt-1">{signupError}</p>
-                                        )}
-                                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-                                                Se não tiver código, pode continuar e criar uma conta gratuita para testar.
+                                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                            Código compartilhado pelo responsável da academia (não é o código administrativo).
                                             </p>
                                         </div>
                                     )}
@@ -2180,8 +2217,7 @@ const LoginPage: React.FC = () => {
                                         </div>
                                     </div>
 
-                                    {/* NOVO: Escolha de Teste (apenas se não tem código de convite) */}
-                                    {!signupCouponCode.trim() && (
+                                    {signupUiContext !== 'student_first' && (
                                         <div className="pt-4 border-t border-slate-200 dark:border-slate-700">
                                             <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-3">
                                                 Como deseja testar o app? *
@@ -2255,21 +2291,17 @@ const LoginPage: React.FC = () => {
                                             className="flex-1"
                                             onClick={() => {
                                                 setShowSignup(false);
-                                                setSignupStep(1);
+                                                setSignupUiContext(null);
+                                                setSignupStep(2);
                                                 setSignupName('');
                                                 setSignupEmail('');
                                                 setSignupPassword('');
                                                 setSignupConfirmPassword('');
-                                                setSignupCouponCode('');
+                                                setSignupJoinCode('');
+                                                setSignupJoinAcademyHint(null);
                                                 setTesteComIA(null);
-                                                setCouponValidated(false);
-                                                setValidatedCouponPlan(null);
                                                 setSignupError(null);
                                                 setSignupSuccess(null);
-                                                setCouponValidated(false);
-                                                setValidatedCouponPlan(null);
-                                                setTesteComIA(null);
-                                                setSignupStep(1);
                                             }}
                                         >
                                             Cancelar
@@ -2278,7 +2310,10 @@ const LoginPage: React.FC = () => {
                                             type="submit"
                                             variant="primary"
                                             className="flex-1"
-                                            disabled={isSigningUp || (!signupCouponCode.trim() && testeComIA === null)}
+                                            disabled={
+                                                isSigningUp ||
+                                                (signupUiContext !== 'student_first' && testeComIA === null)
+                                            }
                                         >
                                             {isSigningUp ? 'Criando...' : 'Concluir Cadastro'}
                                         </Button>
@@ -2289,7 +2324,7 @@ const LoginPage: React.FC = () => {
                     </Card>
                 </div>
             )}
-        </div>
+        </>
     );
 };
 

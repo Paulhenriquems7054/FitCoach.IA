@@ -10,6 +10,8 @@ import { Alert } from '../components/ui/Alert';
 import { useToast } from '../components/ui/Toast';
 import { useUser } from '../context/UserContext';
 import { usePermissions } from '../hooks/usePermissions';
+import { useAuthorizationFlags } from '../hooks/useAuthorizationFlags';
+import { useAdminPageGate } from '../hooks/useAdminPageGate';
 import {
     loadGymRolePermissions,
     saveGymRolePermissions,
@@ -24,7 +26,9 @@ const PermissionsManagementPage: React.FC = () => {
     const permissions = usePermissions();
     const mountedRef = useRef(true);
     
-    const isAdmin = user.gymRole === 'admin' || user.username === 'Administrador' || user.username === 'Desenvolvedor';
+    const auth = useAuthorizationFlags();
+    const gymAdminGate = useAdminPageGate('gym_admin');
+    const isAdmin = gymAdminGate === 'allowed';
     
     const [trainerPermissions, setTrainerPermissions] = useState<RolePermissions>({
         canViewStudents: true,
@@ -194,6 +198,18 @@ const PermissionsManagementPage: React.FC = () => {
             </div>
         </div>
     );
+
+    if (gymAdminGate === 'loading' || auth.loading) {
+        return (
+            <div className="container mx-auto px-4 py-8">
+                <Card>
+                    <div className="p-6 text-center">
+                        <p className="text-slate-600 dark:text-slate-400">Verificando autorização...</p>
+                    </div>
+                </Card>
+            </div>
+        );
+    }
 
     if (!isAdmin) {
         return (

@@ -4,8 +4,16 @@
  */
 
 import { useUser } from '../context/UserContext';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { getRolePermissions, type RolePermissions } from '../services/permissionsService';
+import { usePlatformAuthorization } from './usePlatformAuthorization';
+import { useAuthorization } from '../context/AuthorizationContext';
+import { useActiveCompany } from '../context/ActiveCompanyContext';
+import { isGymScopeAdminFromSnapshot } from '../auth/adminPageGates';
+import {
+  isCompanyAdminFromContext,
+  staffRoleAtCompany,
+} from '../services/platformAuthorizationService';
 
 export interface Permissions {
     canViewStudents: boolean;
@@ -24,17 +32,75 @@ export interface Permissions {
 /**
  * Hook para verificar permissões do usuário atual
  */
+const DENIED_PERMISSIONS: Permissions = {
+    canViewStudents: false,
+    canEditStudents: false,
+    canDeleteStudents: false,
+    canViewAllData: false,
+    canManageGymSettings: false,
+    canCreateStudents: false,
+    canCreateTrainers: false,
+    canCreateReceptionists: false,
+    canViewTrainerDashboard: false,
+    canViewStudentDashboard: false,
+    canManagePermissions: false,
+};
+
 export function usePermissions(): Permissions {
     const { user } = useUser();
     const [rolePermissions, setRolePermissions] = useState<RolePermissions | null>(null);
     const [isLoading, setIsLoading] = useState(true);
 
-    // Verificar se é Administrador ou Desenvolvedor (usuários padrão)
-    const isDefaultAdmin = user.username === 'Administrador' || user.username === 'Desenvolvedor';
-    const isAdmin = user.gymRole === 'admin' || isDefaultAdmin;
-    const isTrainer = user.gymRole === 'trainer';
-    const isReceptionist = user.gymRole === 'receptionist';
-    const isStudent = user.gymRole === 'student';
+    const central = useAuthorization();
+    const platformAuth = usePlatformAuthorization();
+    const { activeCompanyId, isAuthorizedStaffAt } = useActiveCompany();
+    const ctx = platformAuth.context;
+
+    const staffAtActive =
+      activeCompanyId &&
+      platformAuth.platformKnown &&
+      isAuthorizedStaffAt(activeCompanyId);
+    const membershipRole =
+      activeCompanyId && ctx.ok
+        ? staffRoleAtCompany(ctx, activeCompanyId)
+        : null;
+
+    const isAdmin = useMemo(() => {
+      if (central.loading || !central.ready) {
+        return false;
+      }
+      const n = central.snapshot.normalized;
+      if (
+        isGymScopeAdminFromSnapshot(central.snapshot, central.loading, central.ready) ||
+        n.canAccessPlatformMaster ||
+        n.canAccessPlatformTechnical
+      ) {
+        return true;
+      }
+      return (
+        platformAuth.platformKnown &&
+        (platformAuth.isPlatformSuperAdmin ||
+          (activeCompanyId
+            ? isCompanyAdminFromContext(ctx, activeCompanyId)
+            : platformAuth.isGymAdmin))
+      );
+    }, [central, platformAuth, activeCompanyId, ctx]);
+    const snapshotStaff =
+      central.ready &&
+      central.snapshot.platform.rpcOk &&
+      (central.snapshot.normalized.canAccessGymStaff ||
+        central.snapshot.normalized.canAccessTrainerTools);
+
+    const isTrainer =
+      membershipRole === 'trainer' ||
+      membershipRole === 'instructor' ||
+      (snapshotStaff && central.snapshot.activeHat === 'gym_trainer') ||
+      (platformAuth.platformKnown && !staffAtActive && user.gymRole === 'trainer');
+    const isReceptionist =
+      membershipRole === 'receptionist' ||
+      (snapshotStaff && central.snapshot.activeHat === 'gym_receptionist') ||
+      (platformAuth.platformKnown && !staffAtActive && user.gymRole === 'receptionist');
+    const isStudent = user.gymRole === 'student' && !staffAtActive && !snapshotStaff;
 
     // Carregar permissões configuradas para o role do usuário
     useEffect(() => {
@@ -60,6 +126,17 @@ export function usePermissions(): Permissions {
         loadPermissions();
     }, [isTrainer, isReceptionist, user.gymRole]);
 
+    if (central.loading || !central.ready) {
+        return DENIED_PERMISSIONS;
+    }
+
+    if (
+      !central.snapshot.platform.rpcOk ||
+      !central.snapshot.platform.context.ok
+    ) {
+        return DENIED_PERMISSIONS;
+    }
+
     // Se for admin, sempre tem todas as permissões
     if (isAdmin) {
         return {
@@ -77,26 +154,26 @@ export function usePermissions(): Permissions {
         };
     }
 
-    // Se ainda está carregando, retornar permissões padrão
-    if (isLoading) {
+    if (isLoading && (isTrainer || isReceptionist)) {
+        const staffBase = central.snapshot.normalized.canAccessGymStaff;
         if (isTrainer) {
             return {
-                canViewStudents: true,
+                canViewStudents: staffBase,
                 canEditStudents: false,
                 canDeleteStudents: false,
-                canViewAllData: true,
+                canViewAllData: staffBase && central.snapshot.normalized.canAccessTrainerTools,
                 canManageGymSettings: false,
                 canCreateStudents: false,
                 canCreateTrainers: false,
                 canCreateReceptionists: false,
-                canViewTrainerDashboard: true,
-                canViewStudentDashboard: true,
+                canViewTrainerDashboard: central.snapshot.normalized.canAccessTrainerTools,
+                canViewStudentDashboard: staffBase,
                 canManagePermissions: false,
             };
         }
         if (isReceptionist) {
             return {
-                canViewStudents: true,
+                canViewStudents: staffBase,
                 canEditStudents: false,
                 canDeleteStudents: false,
                 canViewAllData: false,
@@ -105,7 +182,7 @@ export function usePermissions(): Permissions {
                 canCreateTrainers: false,
                 canCreateReceptionists: false,
                 canViewTrainerDashboard: false,
-                canViewStudentDashboard: true,
+                canViewStudentDashboard: staffBase,
                 canManagePermissions: false,
             };
         }
@@ -181,8 +258,21 @@ export function usePermissions(): Permissions {
  * Hook para verificar se o usuário é admin
  */
 export function useIsAdmin(): boolean {
-    const { user } = useUser();
-    return user.gymRole === 'admin';
+    const central = useAuthorization();
+    const platformAuth = usePlatformAuthorization();
+    if (central.loading || !central.ready) {
+      return false;
+    }
+  if (
+    isGymScopeAdminFromSnapshot(central.snapshot, central.loading, central.ready) ||
+    central.snapshot.normalized.canAccessPlatformMaster
+  ) {
+    return true;
+  }
+    return (
+        platformAuth.platformKnown &&
+        (platformAuth.isGymAdmin || platformAuth.isPlatformSuperAdmin)
+    );
 }
 
 /**

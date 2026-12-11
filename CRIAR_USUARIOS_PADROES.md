@@ -10,11 +10,13 @@ Este guia explica como criar os usuários padrões **Desenvolvedor** e **Adminis
    - Senha: `dev123`
    - Role: `admin` (acesso total)
 
-2. **Administrador**
+2. **Administrador (Super Admin da plataforma)**
    - Email: `admin123@fitcoach.ia`
    - Username: `admin123`
    - Senha: `admin123`
-   - Role: `admin` (acesso total)
+   - Papel: `platform_super_admin` em `platform_admin_roles` (Painel Master — **não** é admin de academia)
+
+Após criar no Auth, execute `supabase/seed_default_platform_roles.sql` ou `create_default_users_final.sql` no SQL Editor para papéis de plataforma.
 
 ---
 

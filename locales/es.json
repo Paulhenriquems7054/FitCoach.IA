@@ -7,8 +7,8 @@
     "sidebar": {
         "home": "Inicio",
         "planGenerator": "Generador de Planes",
-        "smartMeal": "Comida Inteligente",
-        "plateAnalyzer": "Analizador de Platos",
+        "smartMeal": "Entrenos Rápidos",
+        "plateAnalyzer": "Análisis de Progreso",
         "aiChat": "Chat con IA",
         "progressAnalysis": "Análisis de Progreso",
         "aiReports": "Informes IA",
@@ -24,16 +24,16 @@
     },
     "home": {
         "greeting": "¡Hola, {{name}}!",
-        "welcome_back": "Bienvenido/a de nuevo a tu centro de bienestar.",
+        "welcome_back": "Bienvenido/a de nuevo a tu centro de entrenamiento.",
         "coach_tip": {
             "title": "Consejo del Coach IA"
         },
         "smart_navigation": {
             "title": "Navegación Inteligente",
-            "generator_title": "Generar Plan de Comidas",
-            "generator_desc": "Crea un nuevo plan diario con IA.",
-            "library_title": "Biblioteca Nutricional",
-            "library_desc": "Explora recetas personalizadas.",
+            "generator_title": "Generar Plan de Entrenamiento",
+            "generator_desc": "Crea un plan semanal con IA.",
+            "library_title": "Biblioteca de Ejercicios",
+            "library_desc": "Explora movimientos y rutinas.",
             "challenges_title": "Desafíos y Logros",
             "challenges_desc": "Completa tareas y gana puntos."
         },
@@ -45,9 +45,9 @@
         }
     },
     "meal_plan": {
-        "title": "Tu Plan de Comidas",
+        "title": "Tu Plan de Entrenamiento",
         "export_pdf": "Exportar PDF",
-        "why_this_meal": "¿Por qué esta comida?",
+        "why_this_meal": "¿Por qué este entrenamiento?",
         "observations_title": "Observaciones de FitCoach.IA",
         "explanation": {
             "title": "Análisis de IA para",

@@ -19,8 +19,11 @@ import {
 import { QRCodeGenerator, useGymQRCode } from '../components/QRCodeGenerator';
 import type { Gym, GymBranding } from '../types';
 import { useGymBrandingContext } from '../components/GymBrandingProvider';
+import { useAdminPageGate } from '../hooks/useAdminPageGate';
+import { Alert } from '../components/ui/Alert';
 
 const GymAdminPage: React.FC = () => {
+  const gymAdminGate = useAdminPageGate('gym_admin');
   const { showSuccess, showError } = useToast();
   const { appName, colors } = useGymBrandingContext();
   const [gym, setGym] = useState<Gym | null>(null);
@@ -180,6 +183,28 @@ const GymAdminPage: React.FC = () => {
       console.error(error);
     }
   };
+
+  if (gymAdminGate === 'loading') {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-8">
+        <Card>
+          <div className="p-6 text-center text-slate-600 dark:text-slate-400">
+            Verificando autorização...
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  if (gymAdminGate === 'denied') {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-8">
+        <Alert type="error" title="Acesso negado">
+          Você não tem permissão para administrar esta academia.
+        </Alert>
+      </div>
+    );
+  }
 
   return (
     <div className="container mx-auto px-3 sm:px-4 py-6 sm:py-8 max-w-4xl">

@@ -3,7 +3,6 @@ import { Card } from './Card';
 import { Button } from './Button';
 import { StarIcon } from '../icons/StarIcon';
 import { usePremiumAccess } from '../../hooks/usePremiumAccess';
-import { useUser } from '../../context/UserContext';
 import { redirectToSalesPage } from '../../constants/salesPage';
 
 interface PremiumGateProps {
@@ -21,15 +20,12 @@ export const PremiumGate: React.FC<PremiumGateProps> = ({
   children,
   showUpgradeButton = true
 }) => {
-  const { isPremium, requirePremium } = usePremiumAccess();
-  const { user } = useUser();
-  
-  // Desenvolvedor sempre tem acesso
-  const isDeveloper = user?.username === 'dev123' || user?.username === 'dev' || user?.nome === 'Desenvolvedor';
-  if (isDeveloper) {
-    return <>{children}</>;
+  const { isPremium, requirePremium, isLoading } = usePremiumAccess();
+
+  if (isLoading) {
+    return null;
   }
-  
+
   const check = requirePremium(feature);
   
   if (check.allowed) {

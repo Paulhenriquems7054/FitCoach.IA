@@ -182,14 +182,12 @@ export async function isAnyAIAvailable(): Promise<boolean> {
     }
   }
 
-  // Verificar se há API key configurada
-  if (typeof window !== 'undefined') {
-    const apiKey = import.meta.env.VITE_GEMINI_API_KEY || 
-                   localStorage.getItem('gemini_api_key') ||
-                   localStorage.getItem('VITE_GEMINI_API_KEY');
-    if (apiKey) {
-      return true;
-    }
+  try {
+    const { fetchByokCredentialStatus } = await import('./byokCredentialService');
+    const status = await fetchByokCredentialStatus();
+    if (status.configured) return true;
+  } catch {
+    // ignore
   }
 
   return false;

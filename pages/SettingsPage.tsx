@@ -4,16 +4,8 @@ import { Card } from '../components/ui/Card';
 import { useUser } from '../context/UserContext';
 import { useI18n } from '../context/I18nContext';
 import { Button } from '../components/ui/Button';
-import {
-    API_MODE_STORAGE_KEY,
-    FREE_API_KEY_STORAGE_KEY,
-    PAID_API_KEY_STORAGE_KEY,
-    PROVIDER_LINK_STORAGE_KEY,
-    DEFAULT_FREE_API_KEY,
-    DEFAULT_PROVIDER_LINK,
-} from '../constants/apiConfig';
-import { resetAssistantSession } from '../services/assistantService';
-import { saveAppSetting, getAppSetting } from '../services/databaseService';
+import { purgeLegacyApiKeysFromLocalStorage } from '../constants/apiConfig';
+import { useRouter } from '../hooks/useRouter';
 import { useToast } from '../components/ui/Toast';
 import { saveGymBranding, loadGymBranding, loadGymConfig, saveGymConfig, getAppName } from '../services/gymConfigService';
 import { deleteUserAccount } from '../services/accountDeletionService';
@@ -22,10 +14,12 @@ import type { GymBranding, Gym } from '../types';
 import { getCompanyByUserId, type Company } from '../services/companyService';
 import { logger } from '../utils/logger';
 import { NotificationSettings } from '../components/NotificationSettings';
+import { useAuthorizationFlags } from '../hooks/useAuthorizationFlags';
 
 const SettingsPage: React.FC = () => {
     const { user } = useUser();
     const { t, language, setLanguage } = useI18n();
+    const { navigate } = useRouter();
     
     // Estados para personalização
     const [logoPreview, setLogoPreview] = useState<string>('');
@@ -33,16 +27,13 @@ const SettingsPage: React.FC = () => {
     const [secondaryColor, setSecondaryColor] = useState<string>('#059669');
     const [accentColor, setAccentColor] = useState<string>('#34d399');
     const [brandingDirty, setBrandingDirty] = useState(false);
-    const [apiMode, setApiModeState] = useState<'paid' | 'free'>('free');
-    const [paidApiKey, setPaidApiKeyState] = useState<string>('');
-    const [freeApiKey, setFreeApiKeyState] = useState<string>(DEFAULT_FREE_API_KEY);
-    const [providerLink, setProviderLinkState] = useState<string>(DEFAULT_PROVIDER_LINK);
     const [isLoading, setIsLoading] = useState(true);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
     
     // Estados para configuração da academia
-    const isAdmin = user.gymRole === 'admin' || user.username === 'Administrador' || user.username === 'Desenvolvedor';
+    const auth = useAuthorizationFlags();
+    const isAdmin = auth.canManageGym;
     const [gym, setGym] = useState<Gym | null>(null);
     const [isEditingGym, setIsEditingGym] = useState(false);
     const [company, setCompany] = useState<Company | null>(null);
@@ -69,17 +60,7 @@ const SettingsPage: React.FC = () => {
     useEffect(() => {
         const loadSettings = async () => {
             try {
-                const savedApiMode = await getAppSetting<'paid' | 'free'>(API_MODE_STORAGE_KEY, 'free');
-                const savedPaidKey = await getAppSetting<string>(PAID_API_KEY_STORAGE_KEY, '');
-                const savedFreeKey = await getAppSetting<string>(FREE_API_KEY_STORAGE_KEY, DEFAULT_FREE_API_KEY);
-                const savedProviderLink = await getAppSetting<string>(PROVIDER_LINK_STORAGE_KEY, DEFAULT_PROVIDER_LINK);
-
-                if (savedApiMode === 'paid' || savedApiMode === 'free') {
-                    setApiModeState(savedApiMode);
-                }
-                setPaidApiKeyState(savedPaidKey || '');
-                setFreeApiKeyState(savedFreeKey || DEFAULT_FREE_API_KEY);
-                setProviderLinkState(savedProviderLink || DEFAULT_PROVIDER_LINK);
+                purgeLegacyApiKeysFromLocalStorage();
 
                 // Carregar branding personalizado
                 const savedBranding = loadGymBranding();
@@ -91,8 +72,7 @@ const SettingsPage: React.FC = () => {
                 }
                 
                 // Carregar dados da academia (apenas para administradores)
-                const isAdminUser = user.gymRole === 'admin' || user.username === 'Administrador' || user.username === 'Desenvolvedor';
-                if (isAdminUser) {
+                if (isAdmin) {
                     const loadedGym = loadGymConfig();
                     if (loadedGym) {
                         setGym(loadedGym);
@@ -116,15 +96,7 @@ const SettingsPage: React.FC = () => {
             } catch (error) {
                 logger.error('Erro ao carregar configurações', 'SettingsPage', error);
                 // Fallback para localStorage
-                if (typeof window !== 'undefined') {
-                    const stored = window.localStorage.getItem(API_MODE_STORAGE_KEY);
-                    if (stored === 'paid' || stored === 'free') {
-                        setApiModeState(stored);
-                    }
-                    setPaidApiKeyState(window.localStorage.getItem(PAID_API_KEY_STORAGE_KEY) ?? '');
-                    setFreeApiKeyState(window.localStorage.getItem(FREE_API_KEY_STORAGE_KEY) ?? DEFAULT_FREE_API_KEY);
-                    setProviderLinkState(window.localStorage.getItem(PROVIDER_LINK_STORAGE_KEY) ?? DEFAULT_PROVIDER_LINK);
-                }
+                purgeLegacyApiKeysFromLocalStorage();
             } finally {
                 setIsLoading(false);
             }
@@ -154,37 +126,8 @@ const SettingsPage: React.FC = () => {
         loadCompany();
     }, [isAdmin, user.id]);
 
-    const [isDirty, setIsDirty] = useState(false);
     const [statusMessage, setStatusMessage] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-    const setApiMode = useCallback((mode: 'paid' | 'free') => {
-        setApiModeState(mode);
-        setIsDirty(true);
-        setStatusMessage(null);
-        setErrorMessage(null);
-    }, []);
-
-    const setPaidApiKey = useCallback((value: string) => {
-        setPaidApiKeyState(value);
-        setIsDirty(true);
-        setStatusMessage(null);
-        setErrorMessage(null);
-    }, []);
-
-    const setFreeApiKey = useCallback((value: string) => {
-        setFreeApiKeyState(value);
-        setIsDirty(true);
-        setStatusMessage(null);
-        setErrorMessage(null);
-    }, []);
-
-    const setProviderLink = useCallback((value: string) => {
-        setProviderLinkState(value);
-        setIsDirty(true);
-        setStatusMessage(null);
-        setErrorMessage(null);
-    }, []);
 
     const handleNotifications = () => {
         if ('Notification' in window && Notification.permission !== 'denied') {
@@ -196,25 +139,6 @@ const SettingsPage: React.FC = () => {
                 }
             });
         }
-    };
-
-    const handleOpenProviderLink = () => {
-        if (!providerLink) return;
-        const formattedLink = providerLink.startsWith('http')
-            ? providerLink
-            : `https://${providerLink}`;
-        window.open(formattedLink, '_blank', 'noopener,noreferrer');
-    };
-
-    const handleUseDefaultFreeKey = () => {
-        setApiMode('free');
-        setFreeApiKey(DEFAULT_FREE_API_KEY);
-    };
-
-    const handleActivateFreeApi = () => {
-        setApiMode('free');
-        setFreeApiKey(DEFAULT_FREE_API_KEY);
-        setPaidApiKey('');
     };
 
     // Funções de personalização
@@ -388,33 +312,6 @@ const SettingsPage: React.FC = () => {
         }
     }, [primaryColor, secondaryColor, accentColor, logoPreview, isInitialLoad]);
 
-    const handleSaveSettings = async () => {
-        try {
-            // Salvar no banco de dados
-            await saveAppSetting(API_MODE_STORAGE_KEY, apiMode);
-            await saveAppSetting(PAID_API_KEY_STORAGE_KEY, paidApiKey);
-            await saveAppSetting(FREE_API_KEY_STORAGE_KEY, freeApiKey);
-            await saveAppSetting(PROVIDER_LINK_STORAGE_KEY, providerLink);
-            
-            // Fallback para localStorage
-            if (typeof window !== 'undefined') {
-                window.localStorage.setItem(API_MODE_STORAGE_KEY, apiMode);
-                window.localStorage.setItem(PAID_API_KEY_STORAGE_KEY, paidApiKey);
-                window.localStorage.setItem(FREE_API_KEY_STORAGE_KEY, freeApiKey);
-                window.localStorage.setItem(PROVIDER_LINK_STORAGE_KEY, providerLink);
-            }
-            
-            resetAssistantSession();
-            setIsDirty(false);
-            setStatusMessage('Configurações salvas com sucesso!');
-            setErrorMessage(null);
-        } catch (error) {
-            logger.error('Erro ao salvar configurações', 'SettingsPage', error);
-            setErrorMessage('Não foi possível salvar as configurações. Tente novamente.');
-            setStatusMessage(null);
-        }
-    };
-
     useEffect(() => {
         if (!statusMessage) return;
         const timeout = window.setTimeout(() => setStatusMessage(null), 4000);
@@ -484,16 +381,35 @@ const SettingsPage: React.FC = () => {
                 </Card>
             </div>
 
-            {/* Seção: Código Mestre - Apenas para administradores com empresa B2B */}
+            {/* Ativação do proprietário (sem empresa carregada) */}
+            {!company && !isLoadingCompany && user?.email && (
+                <Card>
+                    <div className="p-4 sm:p-6 space-y-3">
+                        <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+                            Ativar administração da academia
+                        </h2>
+                        <p className="text-sm text-slate-600 dark:text-slate-400">
+                            Recebeu um código administrativo da FitCoach.IA? Use o mesmo e-mail cadastrado como
+                            administrativo da academia.
+                        </p>
+                        <Button variant="primary" onClick={() => { window.location.hash = '#/claim-academy'; }}>
+                            Ativar administração
+                        </Button>
+                    </div>
+                </Card>
+            )}
+
+            {/* Seção: Código administrativo — só exibição interna do proprietário */}
             {isAdmin && (
                 <Card>
                     <div className="p-4 sm:p-6">
                         <div className="mb-6">
                             <h2 className="text-lg font-semibold text-slate-900 dark:text-white mb-1">
-                                🔑 Código Mestre da Academia
+                                Código administrativo (arquivo)
                             </h2>
                             <p className="text-sm text-slate-500 dark:text-slate-400">
-                                Distribua este código para seus alunos ativarem acesso Premium gratuitamente.
+                                Guardado para referência. Não distribua aos alunos — eles usam o código de vínculo em
+                                Gerenciar alunos / código compartilhado.
                             </p>
                         </div>
 
@@ -505,7 +421,7 @@ const SettingsPage: React.FC = () => {
                             <div className="space-y-4">
                                 <div className="bg-gradient-to-r from-primary-50 to-primary-100 dark:from-primary-900/20 dark:to-primary-800/20 p-4 rounded-lg border border-primary-200 dark:border-primary-800">
                                     <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
-                                        Seu Código Mestre:
+                                        Código administrativo:
                                     </label>
                                     <div className="flex items-center gap-3">
                                         <code className="flex-1 px-4 py-3 bg-white dark:bg-slate-800 border-2 border-primary-500 rounded-lg text-lg font-bold text-primary-700 dark:text-primary-400 text-center tracking-wider">
@@ -546,12 +462,12 @@ const SettingsPage: React.FC = () => {
                                         </div>
                                         <div className="flex-1">
                                             <h3 className="text-sm font-semibold text-blue-900 dark:text-blue-200 mb-1">
-                                                Como distribuir o código
+                                                Código de vínculo para alunos
                                             </h3>
                                             <ul className="text-xs text-blue-700 dark:text-blue-300 space-y-1 list-disc list-inside">
-                                                <li>Envie o código mestre para seus alunos via WhatsApp, email ou impresso</li>
-                                                <li>Os alunos devem acessar a página de ativação no app</li>
-                                                <li>Após ativar, eles terão acesso Premium gratuito enquanto sua assinatura estiver ativa</li>
+                                                <li>Compartilhe o código de vínculo (join) em Gerenciar alunos</li>
+                                                <li>Alunos criam conta, fazem login e usam Vincular à academia (#/academy-join)</li>
+                                                <li>O código administrativo acima é somente para ativação do proprietário</li>
                                             </ul>
                                         </div>
                                     </div>
@@ -560,11 +476,15 @@ const SettingsPage: React.FC = () => {
                         ) : (
                             <div className="text-center py-4">
                                 <p className="text-sm text-slate-600 dark:text-slate-400 mb-2">
-                                    Você ainda não possui um código mestre.
+                                    Nenhuma academia vinculada a esta conta ainda.
                                 </p>
-                                <p className="text-xs text-slate-500 dark:text-slate-500">
-                                    Adquira um plano B2B na página Premium para receber seu código mestre automaticamente.
-                                </p>
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() => { window.location.hash = '#/claim-academy'; }}
+                                >
+                                    Ativar administração da academia
+                                </Button>
                             </div>
                         )}
                     </div>
@@ -1082,81 +1002,21 @@ const SettingsPage: React.FC = () => {
                 </div>
             </Card>
 
-            {/* Seção: Integração com APIs de IA - Informações */}
+            {/* BYOK — chave Gemini individual */}
             <Card>
-                <div className="p-4 sm:p-6">
-                    <div className="mb-6">
-                        <h2 className="text-lg font-semibold text-slate-900 dark:text-white mb-2">
-                            🤖 Integração com APIs de IA
-                        </h2>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
-                            As configurações de API são gerenciadas pelo desenvolvedor. Esta seção exibe apenas informações sobre o modo atual.
-                        </p>
-                    </div>
-
-                    <div className="space-y-4">
-                        {/* Status Atual - Apenas Informação */}
-                        <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700">
-                            <div className="flex items-center justify-between flex-wrap gap-3">
-                                <div>
-                                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wide">Modo Atual</span>
-                                    <p className="text-base font-semibold text-slate-900 dark:text-white mt-1">
-                                        {apiMode === 'paid' ? (
-                                            <span className="text-emerald-600 dark:text-emerald-400">API Paga</span>
-                                        ) : (
-                                            <span className="text-primary-600 dark:text-primary-400">API Gratuita</span>
-                                        )}
-                                    </p>
-                                </div>
-                                <div className="px-3 py-1.5 bg-slate-200 dark:bg-slate-700 rounded-md">
-                                    <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                        Gerenciado pelo Desenvolvedor
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Informações sobre o Provedor */}
-                        <div className="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800">
-                            <div className="flex items-start gap-3">
-                                <div className="flex-shrink-0 mt-0.5">
-                                    <svg className="w-5 h-5 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                    </svg>
-                                </div>
-                                <div className="flex-1">
-                                    <h3 className="text-sm font-semibold text-blue-900 dark:text-blue-200 mb-1">
-                                        Configuração Técnica
-                                    </h3>
-                                    <p className="text-xs text-blue-700 dark:text-blue-300">
-                                        As chaves de API, endpoints e configurações de provedor são definidas pelo desenvolvedor através de variáveis de ambiente e configurações do sistema. 
-                                        Para alterações, entre em contato com o suporte técnico.
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+                <div className="p-4 sm:p-6 space-y-4">
+                    <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+                        🤖 Inteligência Artificial (BYOK)
+                    </h2>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                        Cada conta usa sua própria chave Google Gemini. O FitCoach não subsidia tokens.
+                        Treinos e gestão funcionam normalmente sem IA.
+                    </p>
+                    <Button type="button" variant="primary" onClick={() => navigate('/configuracoes/ia')}>
+                        Gerenciar minha chave Gemini
+                    </Button>
                 </div>
             </Card>
-
-            {/* Botão de Salvar Configurações Gerais */}
-            {isDirty && (
-                <Card>
-                    <div className="p-4 sm:p-6">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                            <span className="text-sm text-slate-500 dark:text-slate-400">
-                                ⚠️ Há alterações não salvas nas configurações de API.
-                            </span>
-                            <Button
-                                type="button"
-                                onClick={handleSaveSettings}
-                            >
-                                💾 Salvar Alterações
-                            </Button>
-                        </div>
-                    </div>
-                </Card>
-            )}
 
             {/* Seção de Notificações */}
             <NotificationSettings />

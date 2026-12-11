@@ -6,7 +6,7 @@
 export default {
   preset: 'ts-jest',
   testEnvironment: 'jsdom',
-  roots: ['<rootDir>/src', '<rootDir>/components', '<rootDir>/services'],
+  roots: ['<rootDir>/src', '<rootDir>/components', '<rootDir>/services', '<rootDir>/auth', '<rootDir>/routes'],
   testMatch: [
     '**/__tests__/**/*.[jt]s?(x)',
     '**/?(*.)+(spec|test).[jt]s?(x)',
@@ -31,7 +31,9 @@ export default {
   moduleNameMapper: {
     '\\.(css|less|scss|sass)$': 'identity-obj-proxy',
     '\\.(gif|ttf|eot|svg|png)$': '<rootDir>/__mocks__/fileMock.js',
+    '^react-dom/test-utils$': '<rootDir>/src/reactDomTestUtilsShim.js',
   },
+  setupFiles: ['<rootDir>/src/jest-react19-act-prelude.js'],
   setupFilesAfterEnv: ['<rootDir>/src/setupTests.ts'],
   transform: {
     '^.+\\.(ts|tsx)$': 'ts-jest',

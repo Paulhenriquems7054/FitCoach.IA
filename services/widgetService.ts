@@ -8,7 +8,7 @@ import { getAppSetting, saveAppSetting } from './databaseService';
 
 export interface Widget {
   id: string;
-  type: 'stats' | 'chart' | 'calendar' | 'progress' | 'workouts' | 'nutrition' | 'achievements';
+  type: 'stats' | 'chart' | 'calendar' | 'progress' | 'workouts' | 'achievements' | 'nutrition'; // nutrition: legado — oculto na carga
   title: string;
   position: { x: number; y: number };
   size: { width: number; height: number };
@@ -84,9 +84,9 @@ class WidgetService {
         visible: true,
       },
       {
-        id: 'nutrition-1',
-        type: 'nutrition',
-        title: 'Nutrição',
+        id: 'achievements-1',
+        type: 'achievements',
+        title: 'Conquistas',
         position: { x: 6, y: 2 },
         size: { width: 2, height: 3 },
         visible: true,
@@ -205,7 +205,14 @@ class WidgetService {
     try {
       const saved = await getAppSetting<DashboardLayout[]>('dashboard_layouts');
       if (saved) {
-        this.layouts = saved;
+        this.layouts = saved.map((layout) => ({
+          ...layout,
+          widgets: layout.widgets.map((w) =>
+            w.type === 'nutrition'
+              ? { ...w, visible: false, title: w.title || 'Legado (desativado)' }
+              : w,
+          ),
+        }));
       }
     } catch (error) {
       logger.warn('Erro ao carregar layouts', 'widgetService', error);

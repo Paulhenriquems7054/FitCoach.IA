@@ -21,6 +21,7 @@ interface RenewalCheckResult {
   renewed: number;
   expired: number;
   errors: number;
+  skipped_pending_cakto_api: number;
 }
 
 serve(async (req) => {
@@ -41,15 +42,37 @@ serve(async (req) => {
       }
     );
 
-    // Verificar autenticação (apenas service role key ou token específico)
-    const authHeader = req.headers.get('authorization');
     const expectedToken = Deno.env.get('RENEWAL_CHECK_TOKEN');
-    
-    if (expectedToken && authHeader !== `Bearer ${expectedToken}`) {
+    if (!expectedToken) {
+      console.error('RENEWAL_CHECK_TOKEN não configurado');
+      return new Response(
+        JSON.stringify({ error: 'Renewal job not configured' }),
+        { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const authHeader = req.headers.get('authorization');
+    if (authHeader !== `Bearer ${expectedToken}`) {
       return new Response(
         JSON.stringify({ error: 'Unauthorized' }),
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
+    }
+
+    const { data: lockRow, error: lockError } = await supabaseClient
+      .from('renewal_job_lock')
+      .insert({ id: 'singleton', started_at: new Date().toISOString() })
+      .select()
+      .maybeSingle();
+
+    if (lockError?.code === '23505') {
+      return new Response(
+        JSON.stringify({ error: 'Renewal already in progress' }),
+        { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    if (lockError && lockError.code !== '23505') {
+      console.warn('renewal_job_lock indisponível (prossiga se migration não aplicada):', lockError.message);
     }
 
     const result: RenewalCheckResult = {
@@ -57,6 +80,7 @@ serve(async (req) => {
       renewed: 0,
       expired: 0,
       errors: 0,
+      skipped_pending_cakto_api: 0,
     };
 
     // Buscar assinaturas que precisam ser renovadas hoje
@@ -136,44 +160,24 @@ serve(async (req) => {
           continue;
         }
 
-        // Verificar pagamento no Cakto (se tiver provider_payment_id)
-        if (subscription.payment_provider === 'cakto' && subscription.provider_payment_id) {
-          // TODO: Implementar verificação real no Cakto quando API estiver disponível
-          // Por enquanto, assumimos que pagamentos recorrentes são processados automaticamente pelo Cakto
-          // e o webhook atualiza a assinatura
+        if (subscription.payment_provider === 'cakto') {
+          // Renovação Cakto: somente via webhook ou API oficial (ver docs/BILLING_CAKTO_RENEWAL.md)
+          console.log(
+            `Cakto renewal skipped (no verified API): subscription=${subscription.id} user=${subscription.user_id}`
+          );
+          result.skipped_pending_cakto_api++;
+          continue;
+        }
 
-          // Se o pagamento foi processado (verificar via webhook ou API), renovar
-          // Por enquanto, vamos apenas estender o período se não houver indicação de falha
-          const isAnnual = subscription.billing_cycle === 'yearly';
-          const newPeriodEnd = new Date(subscription.current_period_end);
-          
-          if (isAnnual) {
-            newPeriodEnd.setFullYear(newPeriodEnd.getFullYear() + 1);
-          } else {
-            newPeriodEnd.setMonth(newPeriodEnd.getMonth() + 1);
-          }
+        if (subscription.payment_provider === 'stripe' && subscription.provider_payment_id) {
+          console.log(
+            `Stripe renewal polling skipped (use stripe-webhook): subscription=${subscription.id}`
+          );
+          result.skipped_pending_cakto_api++;
+          continue;
+        }
 
-          // Atualizar assinatura
-          await supabaseClient
-            .from('user_subscriptions')
-            .update({
-              current_period_start: subscription.current_period_end,
-              current_period_end: newPeriodEnd.toISOString(),
-              last_renewed_at: new Date().toISOString(),
-            })
-            .eq('id', subscription.id);
-
-          // Atualizar expiry_date do usuário
-          await supabaseClient
-            .from('users')
-            .update({
-              expiry_date: newPeriodEnd.toISOString(),
-              subscription_status: 'active',
-            })
-            .eq('id', subscription.user_id);
-
-          result.renewed++;
-        } else {
+        {
           // Se não tiver provider_payment_id ou não for Cakto, marcar como expired
           await supabaseClient
             .from('user_subscriptions')
@@ -199,6 +203,8 @@ serve(async (req) => {
       }
     }
 
+    await supabaseClient.from('renewal_job_lock').delete().eq('id', 'singleton');
+
     return new Response(
       JSON.stringify({
         message: 'Renewal check completed',
@@ -210,6 +216,15 @@ serve(async (req) => {
 
   } catch (error: any) {
     console.error('Renewal check error:', error);
+    try {
+      const supabaseClient = createClient(
+        Deno.env.get('SUPABASE_URL') ?? '',
+        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+      );
+      await supabaseClient.from('renewal_job_lock').delete().eq('id', 'singleton');
+    } catch {
+      /* ignore */
+    }
     return new Response(
       JSON.stringify({ error: error.message || 'Unknown error' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

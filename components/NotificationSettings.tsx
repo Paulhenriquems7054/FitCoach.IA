@@ -131,13 +131,6 @@ export const NotificationSettings: React.FC = () => {
               />
 
               <NotificationToggle
-                label="Lembretes de Refeição"
-                description="Notificações para lembrá-lo das refeições"
-                enabled={localPreferences.mealReminders}
-                onChange={() => handleToggle('mealReminders')}
-              />
-
-              <NotificationToggle
                 label="Notificações de Progresso"
                 description="Alertas quando você atinge marcos importantes"
                 enabled={localPreferences.progressReminders}

@@ -1,6 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { useUser } from '../context/UserContext';
 import { clearLoginSession } from '../services/databaseService';
+import { clearActiveCompanySession } from '../services/consumptionCompanyContext';
+import { clearClientAuthorizationCaches } from '../auth/authorizationClientCaches';
+import { clearStudentAiLocalUiState } from '../services/studentAiLocalUi';
 import { useToast } from '../components/ui/Toast';
 import { Goal } from '../types';
 
@@ -8,7 +11,7 @@ import { Goal } from '../types';
  * Hook para logout automático após período de inatividade
  */
 export const useAutoLogout = (timeoutMinutes: number = 30) => {
-  const { setUser } = useUser();
+  const { user, setUser } = useUser();
   const { showWarning, showInfo } = useToast();
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
   const warningTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -43,6 +46,9 @@ export const useAutoLogout = (timeoutMinutes: number = 30) => {
     showInfo('Sessão expirada por inatividade. Faça login novamente.');
     
     await clearLoginSession();
+    clearActiveCompanySession();
+    clearClientAuthorizationCaches();
+    clearStudentAiLocalUiState(user?.id);
     setUser({
       nome: '',
       idade: 0,

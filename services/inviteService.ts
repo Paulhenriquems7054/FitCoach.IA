@@ -142,10 +142,16 @@ export async function acceptInvite(code: string, userId: string): Promise<void> 
 
   const { academyId, invitedRole } = validation;
 
+  if (invitedRole === 'student') {
+    throw new Error(
+      'Convites individuais de aluno foram descontinuados. Após o login, use Vincular à academia (#/academy-join) com o código compartilhado.',
+    );
+  }
+
   // 🔒 SEGURANÇA: Verificar se usuário já está vinculado a outra academia
   const { data: existingUser, error: userFetchError } = await supabase
     .from('users')
-    .select('id, academy_id, tenant_role')
+    .select('id, academy_id, academias_id, tenant_role')
     .eq('id', userId)
     .maybeSingle();
 
@@ -154,8 +160,27 @@ export async function acceptInvite(code: string, userId: string): Promise<void> 
     throw new Error('Erro ao validar usuário. Tente novamente.');
   }
 
-  // Se já está vinculado a uma academia diferente, bloquear
-  if (existingUser?.academy_id && existingUser.academy_id !== academyId) {
+  const staffMultiRoles = new Set([
+    'instructor',
+    'trainer',
+    'receptionist',
+    'admin',
+    'owner',
+    'personal',
+    'personal_trainer',
+  ]);
+
+  if (
+    invitedRole !== 'student' &&
+    staffMultiRoles.has(invitedRole) &&
+    existingUser?.academy_id &&
+    existingUser.academy_id !== academyId
+  ) {
+    logger.info(
+      `Staff ${userId} aceita convite adicional para academia ${academyId}`,
+      'inviteService',
+    );
+  } else if (existingUser?.academy_id && existingUser.academy_id !== academyId) {
     logger.warn(
       `Tentativa de vincular usuário ${userId} a academia ${academyId}, mas já está vinculado a ${existingUser.academy_id}`,
       'inviteService'
@@ -174,11 +199,48 @@ export async function acceptInvite(code: string, userId: string): Promise<void> 
 
   // NOVO MODELO: Alunos vinculados à academia usam limites do plano da academia
   // Não recebem trial/demo - os limites vêm do plano contratado pela academia
+  const preservePrimaryAcademy =
+    invitedRole !== 'student' &&
+    staffMultiRoles.has(invitedRole) &&
+    existingUser?.academy_id &&
+    existingUser.academy_id !== academyId;
+
+  if (invitedRole !== 'student' && staffMultiRoles.has(invitedRole)) {
+    const normalizedCode = code.trim().toUpperCase();
+    const { data: memberData, error: memberErr } = await supabase.rpc(
+      'link_staff_company_membership',
+      {
+        p_company_id: academyId,
+        p_role: invitedRole,
+        p_invite_code: normalizedCode,
+      },
+    );
+    if (memberErr) {
+      logger.error('link_staff_company_membership falhou', 'inviteService', memberErr);
+      throw new Error(
+        'Não foi possível confirmar o convite de equipe. Verifique se a migration 025b está aplicada.',
+      );
+    }
+    const rpcOk =
+      memberData &&
+      typeof memberData === 'object' &&
+      (memberData as { ok?: boolean }).ok === true;
+    if (!rpcOk) {
+      const errCode = (memberData as { error?: string })?.error;
+      throw new Error(
+        errCode === 'invite_expired'
+          ? 'Este convite expirou.'
+          : 'Convite inválido ou já utilizado.',
+      );
+    }
+  }
+
   const updateData: any = {
-    academy_id: academyId,
+    academy_id: preservePrimaryAcademy ? existingUser!.academy_id : academyId,
     tenant_role: invitedRole,
-    // Vincular aluno à academia (tabela companies)
-    academias_id: academyId, // Campo para novo modelo
+    academias_id: preservePrimaryAcademy
+      ? existingUser?.academias_id ?? existingUser!.academy_id
+      : academyId,
   };
 
   if (invitedRole === 'student') {

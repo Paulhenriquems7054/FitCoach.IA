@@ -1,21 +1,23 @@
 /**
  * Serviço para upgrade/downgrade de planos
- * Gerencia mudança de planos de assinatura
+ * Mudanças de plano pago redirecionam ao checkout; confirmação via webhook.
  */
 
-import { getSupabaseClient, getActiveSubscription, getSubscriptionPlans } from './supabaseService';
-import { cancelSubscription } from './cancellationService';
+import { getActiveSubscription, getSubscriptionPlans } from './supabaseService';
+import { getCaktoCheckoutLink } from './paymentService';
+import { getSupabaseClient } from './supabaseService';
 import { logger } from '../utils/logger';
 
 export interface UpgradeDowngradeResult {
   success: boolean;
   error?: string;
   newSubscriptionId?: string;
+  checkoutUrl?: string;
+  requiresCheckout?: boolean;
 }
 
 /**
- * Faz upgrade ou downgrade de plano
- * Cancela plano atual e cria novo plano
+ * Agenda mudança de plano: downgrade cancela via RPC; upgrade/devolve URL Cakto.
  */
 export async function changePlan(
   userId: string,
@@ -24,94 +26,65 @@ export async function changePlan(
   try {
     const supabase = getSupabaseClient();
 
-    // 1. Buscar assinatura atual
     const currentSubscription = await getActiveSubscription(userId);
 
     if (!currentSubscription) {
       return { success: false, error: 'Nenhuma assinatura ativa encontrada' };
     }
 
-    // 2. Buscar novo plano
     const plans = await getSubscriptionPlans();
-    const newPlan = plans.find(p => p.name === newPlanName);
+    const newPlan = plans.find((p) => p.name === newPlanName);
 
     if (!newPlan) {
       return { success: false, error: 'Plano não encontrado' };
     }
 
-    // 3. Verificar se é realmente uma mudança
     if (currentSubscription.plan_id === newPlan.id) {
       return { success: false, error: 'Usuário já possui este plano' };
     }
 
-    // 4. Cancelar assinatura atual (imediato se for downgrade, no final do período se for upgrade)
     const isUpgrade = isPlanUpgrade(currentSubscription.plan_id, newPlan.id, plans);
-    
+
     if (isUpgrade) {
-      // Upgrade: cancelar no final do período atual
-      await supabase
-        .from('user_subscriptions')
-        .update({
-          cancel_at_period_end: true,
-        })
-        .eq('id', currentSubscription.id);
-    } else {
-      // Downgrade: cancelar imediatamente
-      const cancelResult = await cancelSubscription(userId);
-      if (!cancelResult.success) {
-        return { success: false, error: cancelResult.error || 'Erro ao cancelar assinatura atual' };
+      const { error } = await supabase.rpc('set_cancel_at_period_end', {
+        p_subscription_id: currentSubscription.id,
+      });
+      if (error) {
+        logger.error('Erro ao agendar fim do plano atual', 'upgradeDowngradeService', error);
+        return { success: false, error: 'Erro ao preparar upgrade' };
       }
+
+      const checkoutUrl = getCaktoCheckoutLink(newPlanName);
+      if (!checkoutUrl || checkoutUrl === '#') {
+        const { createStripeCheckoutSession } = await import('./stripeCheckoutService');
+        const session = await createStripeCheckoutSession(newPlan.id, 'monthly');
+        return {
+          success: true,
+          requiresCheckout: true,
+          checkoutUrl: session.url,
+        };
+      }
+
+      return {
+        success: true,
+        requiresCheckout: true,
+        checkoutUrl,
+      };
     }
 
-    // 5. Criar nova assinatura
-    const now = new Date();
-    const periodEnd = new Date(now);
-    periodEnd.setMonth(periodEnd.getMonth() + 1); // Mensal por padrão
+    const { error: cancelError } = await supabase.rpc('request_subscription_cancel', {
+      p_immediate: false,
+    });
 
-    const { data: newSubscription, error: createError } = await supabase
-      .from('user_subscriptions')
-      .insert({
-        user_id: userId,
-        plan_id: newPlan.id,
-        status: 'active',
-        billing_cycle: 'monthly',
-        current_period_start: now.toISOString(),
-        current_period_end: periodEnd.toISOString(),
-        cancel_at_period_end: false,
-        payment_provider: currentSubscription.payment_provider,
-        payment_method_id: currentSubscription.payment_method_id,
-      })
-      .select()
-      .single();
-
-    if (createError || !newSubscription) {
-      logger.error('Erro ao criar nova assinatura', 'upgradeDowngradeService', createError);
-      return { success: false, error: 'Erro ao criar nova assinatura' };
+    if (cancelError) {
+      return { success: false, error: cancelError.message };
     }
 
-    // 6. Atualizar usuário
-    await supabase
-      .from('users')
-      .update({
-        plan_type: newPlanName as any,
-        subscription_status: 'active',
-      })
-      .eq('id', userId);
-
-    // 7. Criar/atualizar chave de API automaticamente se for admin de academia
-    try {
-      const { autoSetupGymApiKey } = await import('./gymApiKeyService');
-      await autoSetupGymApiKey(userId, 'active');
-    } catch (apiKeyError) {
-      // Não bloquear upgrade se falhar ao criar chave
-      logger.warn('Erro ao criar chave de API automaticamente (não crítico)', 'upgradeDowngradeService', apiKeyError);
-    }
-
-    logger.info(`Plano alterado para ${newPlanName} para usuário ${userId}`, 'upgradeDowngradeService');
-
+    const checkoutUrl = getCaktoCheckoutLink(newPlanName) || undefined;
     return {
       success: true,
-      newSubscriptionId: newSubscription.id,
+      requiresCheckout: true,
+      checkoutUrl,
     };
   } catch (error) {
     logger.error('Erro ao alterar plano', 'upgradeDowngradeService', error);
@@ -119,54 +92,32 @@ export async function changePlan(
   }
 }
 
-/**
- * Verifica se a mudança é um upgrade ou downgrade
- */
-function isPlanUpgrade(
-  currentPlanId: string,
-  newPlanId: string,
-  allPlans: any[]
-): boolean {
-  // Ordem de planos (do mais básico ao mais premium)
-  const planOrder = [
-    'free',
-    'monthly',
-    'annual_vip',
-    'academy_starter_mini',
-    'academy_starter',
-    'academy_growth',
-    'academy_pro',
-    'personal_team_5',
-    'personal_team_15',
-  ];
-
-  const currentPlan = allPlans.find(p => p.id === currentPlanId);
-  const newPlan = allPlans.find(p => p.id === newPlanId);
-
-  if (!currentPlan || !newPlan) {
-    return false;
-  }
-
-  const currentIndex = planOrder.indexOf(currentPlan.name);
-  const newIndex = planOrder.indexOf(newPlan.name);
-
-  return newIndex > currentIndex;
-}
-
-/**
- * Lista planos disponíveis para upgrade/downgrade
- */
-export async function getAvailablePlansForChange(
-  userId: string
-): Promise<{ current: any; available: any[] }> {
+export async function getAvailablePlansForChange(userId: string): Promise<{
+  current: Awaited<ReturnType<typeof getSubscriptionPlans>>[number] | null;
+  available: Awaited<ReturnType<typeof getSubscriptionPlans>>;
+}> {
   const currentSubscription = await getActiveSubscription(userId);
   const allPlans = await getSubscriptionPlans();
 
-  return {
-    current: currentSubscription
-      ? allPlans.find(p => p.id === currentSubscription.plan_id)
-      : null,
-    available: allPlans,
-  };
+  if (!currentSubscription) {
+    return { current: null, available: allPlans };
+  }
+
+  const current = allPlans.find((p) => p.id === currentSubscription.plan_id) ?? null;
+  const available = allPlans.filter((p) => p.id !== currentSubscription.plan_id);
+
+  return { current, available };
 }
 
+function isPlanUpgrade(
+  currentPlanId: string,
+  newPlanId: string,
+  plans: Awaited<ReturnType<typeof getSubscriptionPlans>>
+): boolean {
+  const current = plans.find((p) => p.id === currentPlanId);
+  const next = plans.find((p) => p.id === newPlanId);
+  if (!current || !next) return false;
+  const currentPrice = Number(current.price_monthly ?? 0);
+  const newPrice = Number(next.price_monthly ?? 0);
+  return newPrice > currentPrice;
+}

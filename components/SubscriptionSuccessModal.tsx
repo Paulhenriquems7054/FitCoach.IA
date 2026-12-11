@@ -66,11 +66,11 @@ export const SubscriptionSuccessModal: React.FC<SubscriptionSuccessModalProps> =
               </li>
               <li className="flex items-start gap-2">
                 <span>✨</span>
-                <span>Gerador de planos alimentares</span>
+                <span>Planos de treino com IA</span>
               </li>
               <li className="flex items-start gap-2">
                 <span>✨</span>
-                <span>Análise de pratos por foto</span>
+                <span>Chat e voz com coach de treino</span>
               </li>
               <li className="flex items-start gap-2">
                 <span>✨</span>

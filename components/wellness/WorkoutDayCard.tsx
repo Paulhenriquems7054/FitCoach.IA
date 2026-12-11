@@ -3,7 +3,7 @@ import { Card } from '../ui/Card';
 import type { WorkoutDay, Exercise } from '../../types';
 import { getExerciseGif } from '../../services/exerciseGifService';
 import { useGifPreloader } from '../../hooks/useGifPreloader';
-import { GifLoader } from '../ui/GifLoader';
+import { ExerciseMediaDisplay } from '../ui/ExerciseMediaDisplay';
 import { logger } from '../../utils/logger';
 
 interface WorkoutDayCardProps {

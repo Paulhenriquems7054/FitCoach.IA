@@ -1,31 +1,48 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import WelcomeSurvey from '../components/WelcomeSurvey';
 import { Logo } from '../components/Logo';
 import { useUser } from '../context/UserContext';
+import { useAuthorization } from '../context/AuthorizationContext';
+import { shouldPromptWelcomeSurvey } from '../utils/welcomeSurveyEligibility';
+import { usePendingCompanyAdminClaim } from '../hooks/usePendingCompanyAdminClaim';
 
 const WelcomeSurveyPage: React.FC = () => {
   const { user } = useUser();
+  const { snapshot } = useAuthorization();
+  const pendingClaim = usePendingCompanyAdminClaim(
+    typeof user?.id === 'string' ? user.id : undefined,
+    !!user,
+  );
 
-  // Verificar se é aluno - se não for, redirecionar
-  useEffect(() => {
-    if (user) {
-      const isStudent = user.tenantRole === 'student' || user.gymRole === 'student';
-      if (!isStudent) {
-        // Não é aluno, redirecionar para home
-        window.location.hash = '#/';
-      }
+  const eligible = useMemo(() => {
+    if (!user) {
+      return false;
     }
-  }, [user]);
+    const ctx = snapshot.platform.context;
+    return shouldPromptWelcomeSurvey(user, {
+      isPlatformSuperAdmin: ctx.isPlatformSuperAdmin,
+      isPlatformDeveloper: ctx.isPlatformDeveloper,
+      pendingCompanyAdminClaim: pendingClaim.ready && pendingClaim.needsClaim,
+    });
+  }, [user, snapshot.platform.context, pendingClaim.ready, pendingClaim.needsClaim]);
+
+  useEffect(() => {
+    if (user && pendingClaim.ready && pendingClaim.needsClaim) {
+      window.location.hash = '#/claim-academy';
+      return;
+    }
+    if (user && pendingClaim.ready && !eligible) {
+      window.location.hash = '#/';
+    }
+  }, [user, eligible, pendingClaim.ready, pendingClaim.needsClaim]);
 
   const handleSurveyCompleted = () => {
     // Após completar a enquete, redirecionar para a home
     window.location.hash = '#/';
   };
 
-  // Se não for aluno, não renderizar nada (será redirecionado)
-  const isStudent = user?.tenantRole === 'student' || user?.gymRole === 'student';
-  if (user && !isStudent) {
-    return null; // Será redirecionado pelo useEffect
+  if (user && !eligible) {
+    return null;
   }
 
   return (
