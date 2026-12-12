@@ -196,24 +196,37 @@ const HomePage: React.FC = () => {
                 {/* Indicador de Uso do Plano */}
                 <UsageIndicator />
 
-                {/* CTA para contratar planos após conhecer o app */}
-                <Card>
-                    <div className="p-6 space-y-3">
-                        <h3 className="font-bold text-slate-900 dark:text-white">
-                            👋 Gostou do app?
-                        </h3>
-                        <p className="text-sm text-slate-600 dark:text-slate-400">
-                            Se você é dono(a) de academia ou personal e quer usar o FitCoach.IA com seus alunos,
-                            escolha um dos planos na nossa página oficial de vendas.
-                        </p>
-                        <Button
-                            className="w-full sm:w-auto"
-                            onClick={() => redirectToSalesPage('B2B')}
-                        >
-                            Quero contratar para minha academia
-                        </Button>
-                    </div>
-                </Card>
+                {accountType === 'USER_GYM' ? (
+                    <Card>
+                        <div className="p-6 space-y-2">
+                            <h3 className="font-bold text-slate-900 dark:text-white">
+                                🏋️ Sua academia
+                            </h3>
+                            <p className="text-sm text-slate-600 dark:text-slate-400">
+                                Seu acesso e limites de IA são definidos pela academia. Em dúvida sobre plano ou
+                                recargas, fale com a recepção ou administração.
+                            </p>
+                        </div>
+                    </Card>
+                ) : (
+                    <Card>
+                        <div className="p-6 space-y-3">
+                            <h3 className="font-bold text-slate-900 dark:text-white">
+                                👋 Gostou do app?
+                            </h3>
+                            <p className="text-sm text-slate-600 dark:text-slate-400">
+                                Se você é dono(a) de academia ou personal e quer usar o FitCoach.IA com seus alunos,
+                                escolha um dos planos na nossa página oficial de vendas.
+                            </p>
+                            <Button
+                                className="w-full sm:w-auto"
+                                onClick={() => redirectToSalesPage('B2B')}
+                            >
+                                Quero contratar para minha academia
+                            </Button>
+                        </div>
+                    </Card>
+                )}
 
                 <Card>
                     <div className="p-6">

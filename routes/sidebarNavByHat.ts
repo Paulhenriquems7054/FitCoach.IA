@@ -8,8 +8,7 @@ import type { SidebarNavItem } from './deriveSidebarNav';
 
 const ACCOUNT_IDS = new Set(['perfil', 'privacy', 'settings']);
 
-/** Aluno (academia ou B2C): hub de treino/wellness, sem staff. */
-const STUDENT_NAV_IDS = new Set([
+const STUDENT_NAV_BASE_IDS = [
   'home',
   'wellness',
   'library',
@@ -17,12 +16,16 @@ const STUDENT_NAV_IDS = new Set([
   'analysis',
   'reports',
   'calendar',
-  'billing',
   'student-ai',
   'treinos',
   'perfil',
-  'privacy',
-]);
+] as const;
+
+/** Aluno B2C: inclui assinatura individual e privacidade. */
+const STUDENT_B2C_NAV_IDS = new Set<string>([...STUDENT_NAV_BASE_IDS, 'billing', 'privacy']);
+
+/** Aluno academia: sem billing B2C nem privacidade (rota também negada por denyHats). */
+const STUDENT_ACADEMY_NAV_IDS = new Set<string>([...STUDENT_NAV_BASE_IDS]);
 
 /** Plataforma — Super Admin: sem menu B2C legado. */
 const PLATFORM_MASTER_NAV_IDS = new Set([
@@ -90,8 +93,9 @@ export function filterSidebarNavByActiveHat(
     case 'platform_technical':
       return items.filter((i) => PLATFORM_TECHNICAL_NAV_IDS.has(i.id));
     case 'student_academy':
+      return items.filter((i) => STUDENT_ACADEMY_NAV_IDS.has(i.id));
     case 'student_b2c':
-      return items.filter((i) => STUDENT_NAV_IDS.has(i.id));
+      return items.filter((i) => STUDENT_B2C_NAV_IDS.has(i.id));
     case 'personal':
       return items.filter((i) => isPersonalAreaItem(i));
     case 'gym_admin':

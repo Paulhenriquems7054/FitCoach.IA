@@ -45,9 +45,27 @@ describe('deriveSidebarNav — matriz por perfil', () => {
     );
     expect(menu).toContain('student-ai');
     expect(menu).toContain('wellness');
+    expect(menu).toContain('billing');
     expect(menu).not.toContain('gym-admin');
     expect(menu).not.toContain('admin-dashboard');
     expect(menu).not.toContain('platform-master');
+    expect(menu).not.toContain('students');
+    expect(menu).not.toContain('settings');
+  });
+
+  it('aluno academia: sem billing B2C nem painéis staff/plataforma', () => {
+    const menu = ids(
+      snap('student_academy', {
+        canAccessStudentArea: true,
+        isStudentAcademy: true,
+      }),
+    );
+    expect(menu).toContain('student-ai');
+    expect(menu).toContain('wellness');
+    expect(menu).toContain('perfil');
+    expect(menu).not.toContain('billing');
+    expect(menu).not.toContain('privacy');
+    expect(menu).not.toContain('gym-admin');
     expect(menu).not.toContain('students');
     expect(menu).not.toContain('settings');
   });

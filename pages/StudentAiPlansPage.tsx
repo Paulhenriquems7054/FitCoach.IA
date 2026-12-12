@@ -5,6 +5,7 @@
 
 import React, { useState } from 'react';
 import { useUser } from '../context/UserContext';
+import { useAuthorization } from '../context/AuthorizationContext';
 // import { useRouter } from '../hooks/useRouter';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
@@ -88,17 +89,30 @@ const AI_PLANS: AiPlan[] = [
 
 export const StudentAiPlansPage: React.FC = () => {
   const { user } = useUser();
+  const { snapshot, loading } = useAuthorization();
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Verificar se é aluno
-  if (!user || user.tenantRole !== 'student') {
+  const canAccess =
+    !!user && !loading && snapshot.normalized.canAccessStudentArea;
+
+  if (loading && snapshot.lifecycle === 'resolving') {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <Card className="max-w-md w-full p-6 text-center text-sm text-slate-600 dark:text-slate-400">
+          Carregando permissões…
+        </Card>
+      </div>
+    );
+  }
+
+  if (!canAccess) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4">
         <Card className="max-w-md w-full">
           <Alert type="error" title="Acesso Negado">
-            Esta página é apenas para alunos.
+            Esta página é apenas para alunos com acesso à área de treino.
           </Alert>
         </Card>
       </div>
