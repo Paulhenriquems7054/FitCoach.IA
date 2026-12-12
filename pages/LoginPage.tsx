@@ -333,6 +333,8 @@ const LoginPage: React.FC = () => {
         return theme === 'dark' ? 'Escuro' : 'Claro';
     };
 
+    const forgotIdentifierIsEmail = forgotPasswordUsername.trim().includes('@');
+
     const handleForgotPassword = async (e: React.FormEvent) => {
         e.preventDefault();
         setForgotPasswordError(null);
@@ -340,10 +342,40 @@ const LoginPage: React.FC = () => {
         setIsResettingPassword(true);
 
         try {
-            // Validações
-            if (!forgotPasswordUsername.trim()) {
-                setForgotPasswordError('Por favor, informe seu nome de usuário');
+            const identifier = forgotPasswordUsername.trim();
+            if (!identifier) {
+                setForgotPasswordError('Informe seu e-mail ou nome de usuário');
                 setIsResettingPassword(false);
+                return;
+            }
+
+            // Conta Supabase (login com e-mail): envia link de recuperação
+            if (identifier.includes('@')) {
+                const email = sanitizeEmail(identifier);
+                if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                    setForgotPasswordError('Informe um e-mail válido');
+                    setIsResettingPassword(false);
+                    return;
+                }
+
+                const supabase = getSupabaseClient();
+                const redirectTo = `${window.location.origin}/#/login`;
+                const { error } = await supabase.auth.resetPasswordForEmail(email, {
+                    redirectTo,
+                });
+
+                if (error) {
+                    logger.error('resetPasswordForEmail', 'LoginPage', error);
+                    setForgotPasswordError(error.message || 'Não foi possível enviar o e-mail de recuperação.');
+                    setIsResettingPassword(false);
+                    return;
+                }
+
+                setForgotPasswordSuccess(
+                    `Se existir uma conta com "${email}", você receberá um e-mail com o link para definir a nova senha. ` +
+                        'Abra o link neste site, use o modal "Definir nova senha" e depois entre com o e-mail e a senha escolhida.',
+                );
+                showSuccess('E-mail de recuperação enviado (verifique a caixa de entrada).');
                 return;
             }
 
@@ -365,16 +397,16 @@ const LoginPage: React.FC = () => {
                 return;
             }
 
-            // Verificar se username existe
-            const exists = await usernameExists(forgotPasswordUsername.trim());
+            const exists = await usernameExists(identifier);
             if (!exists) {
-                setForgotPasswordError('Nome de usuário não encontrado');
+                setForgotPasswordError(
+                    'Nome de usuário não encontrado no dispositivo. Se você entra com e-mail, use seu endereço de e-mail neste campo.',
+                );
                 setIsResettingPassword(false);
                 return;
             }
 
-            // Redefinir senha
-            const success = await resetPassword(forgotPasswordUsername.trim(), newPassword);
+            const success = await resetPassword(identifier, newPassword);
             
             if (success) {
                 setForgotPasswordSuccess('Senha redefinida com sucesso! Você já pode fazer login.');
@@ -494,7 +526,9 @@ const LoginPage: React.FC = () => {
             const userId = authData.user.id;
             logger.info(`Usuário criado no Supabase Auth com ID: ${userId}`, 'LoginPage');
             
-            const needsEmailConfirmation = authData.user.email_confirmed_at === null;
+            // Sem sessão após signUp = confirmação de e-mail obrigatória (mesmo se confirmed_at vier preenchido)
+            const needsEmailConfirmation =
+                authData.user.email_confirmed_at === null || authData.session == null;
             if (needsEmailConfirmation) {
                 logger.info('Email precisa ser confirmado antes de fazer login', 'LoginPage');
             }
@@ -1590,6 +1624,10 @@ const LoginPage: React.FC = () => {
                             supabaseMsg.toLowerCase().includes('invalid credentials') ||
                             supabaseMsg.toLowerCase().includes('invalid password')) {
                             errorMsg += '\n\n💡 Tradução: Email ou senha incorretos.';
+                            if (sanitizedUsername.includes('@')) {
+                                errorMsg +=
+                                    '\n\n⚠️ Se você acabou de se cadastrar, o Supabase costuma mostrar esta mensagem até você abrir o link de confirmação no e-mail (mesmo com senha certa).';
+                            }
                         } else if (supabaseMsg.toLowerCase().includes('email not confirmed') ||
                                   supabaseMsg.toLowerCase().includes('email_not_confirmed')) {
                             errorMsg += '\n\n💡 Tradução: Email não confirmado. Verifique sua caixa de entrada.';
@@ -1860,7 +1898,9 @@ const LoginPage: React.FC = () => {
                         </div>
                         <div className="p-4 sm:p-6">
                             <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
-                                Informe seu nome de usuário e defina uma nova senha.
+                                {forgotIdentifierIsEmail
+                                    ? 'Conta com e-mail (Supabase): enviaremos um link para você criar uma nova senha.'
+                                    : 'Conta local (nome de usuário): defina a nova senha aqui mesmo.'}
                             </p>
 
                             {forgotPasswordError && (
@@ -1877,20 +1917,21 @@ const LoginPage: React.FC = () => {
                             <form onSubmit={handleForgotPassword} className="space-y-4">
                                 <div>
                                     <label htmlFor="forgotUsername" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                                        Nome de Usuário *
+                                        {forgotIdentifierIsEmail ? 'E-mail *' : 'Nome de usuário *'}
                                     </label>
                                     <input
                                         id="forgotUsername"
-                                        type="text"
+                                        type={forgotIdentifierIsEmail ? 'email' : 'text'}
                                         value={forgotPasswordUsername}
                                         onChange={(e) => setForgotPasswordUsername(e.target.value)}
                                         className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                        placeholder="seu_usuario"
+                                        placeholder={forgotIdentifierIsEmail ? 'voce@email.com' : 'seu_usuario'}
                                         required
-                                        autoComplete="username"
+                                        autoComplete={forgotIdentifierIsEmail ? 'email' : 'username'}
                                     />
                                 </div>
 
+                                {!forgotIdentifierIsEmail && (
                                 <div>
                                     <label htmlFor="newPassword" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                                         Nova Senha *
@@ -1923,7 +1964,9 @@ const LoginPage: React.FC = () => {
                                         Mínimo de 6 caracteres
                                     </p>
                                 </div>
+                                )}
 
+                                {!forgotIdentifierIsEmail && (
                                 <div>
                                     <label htmlFor="confirmNewPassword" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                                         Confirmar Nova Senha *
@@ -1953,6 +1996,7 @@ const LoginPage: React.FC = () => {
                                         </button>
                                     </div>
                                 </div>
+                                )}
 
                                 <div className="flex gap-3 pt-2">
                                     <Button
@@ -1978,7 +2022,13 @@ const LoginPage: React.FC = () => {
                                         className="flex-1"
                                         disabled={isResettingPassword}
                                     >
-                                        {isResettingPassword ? 'Redefinindo...' : 'Redefinir Senha'}
+                                        {isResettingPassword
+                                            ? forgotIdentifierIsEmail
+                                                ? 'Enviando...'
+                                                : 'Redefinindo...'
+                                            : forgotIdentifierIsEmail
+                                              ? 'Enviar link no e-mail'
+                                              : 'Redefinir senha'}
                                     </Button>
                                 </div>
                             </form>

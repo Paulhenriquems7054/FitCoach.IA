@@ -4,6 +4,7 @@ import type { WorkoutDay, Exercise } from '../../types';
 import { getExerciseGif } from '../../services/exerciseGifService';
 import { useGifPreloader } from '../../hooks/useGifPreloader';
 import { ExerciseMediaDisplay } from '../ui/ExerciseMediaDisplay';
+import { GifLoader } from '../ui/GifLoader';
 import { logger } from '../../utils/logger';
 
 interface WorkoutDayCardProps {

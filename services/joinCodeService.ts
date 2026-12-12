@@ -17,11 +17,14 @@ export type JoinCodeError =
   | 'already_linked'
   | 'rate_limited'
   | 'success'
-  | 'join_code_not_configured';
+  | 'join_code_not_configured'
+  | 'rpc_unavailable';
 
 const ERROR_MESSAGES: Record<string, string> = {
   unauthorized: 'Faça login para continuar.',
   invalid_code: 'Código inválido ou indisponível.',
+  rpc_unavailable:
+    'O servidor não expôs a função de vínculo (erro de API Supabase). Aplique no SQL Editor os hotfixes em docs/sql/FASE_JOIN_CODE_HOTFIX_*.sql e recarregue a página.',
   academy_unavailable: 'Esta academia não está disponível no momento.',
   payment_required: 'Esta academia não está disponível no momento.',
   subscription_expired: 'Esta academia não está disponível no momento.',
@@ -35,6 +38,25 @@ const ERROR_MESSAGES: Record<string, string> = {
 export function mapJoinCodeError(code?: string): string {
   if (!code) return ERROR_MESSAGES.invalid_code;
   return ERROR_MESSAGES[code] ?? ERROR_MESSAGES.invalid_code;
+}
+
+function classifyJoinRpcTransportError(error: {
+  code?: string;
+  message?: string;
+  details?: string;
+}): JoinCodeError {
+  const pgCode = error.code ?? '';
+  const msg = `${error.message ?? ''} ${error.details ?? ''}`.toLowerCase();
+  if (
+    pgCode === 'PGRST202' ||
+    pgCode === '42883' ||
+    msg.includes('could not find the function') ||
+    msg.includes('not found') ||
+    msg.includes('404')
+  ) {
+    return 'rpc_unavailable';
+  }
+  return 'invalid_code';
 }
 
 export async function previewCompanyJoinCode(code: string): Promise<{
@@ -52,7 +74,7 @@ export async function previewCompanyJoinCode(code: string): Promise<{
 
     if (error) {
       logger.error('preview_company_join_code', 'joinCodeService', error);
-      return { ok: false, error: 'invalid_code' };
+      return { ok: false, error: classifyJoinRpcTransportError(error) };
     }
 
     if (!data) {
@@ -103,7 +125,7 @@ export async function redeemCompanyJoinCode(code: string): Promise<{
 
     if (error) {
       logger.error('redeem_company_join_code', 'joinCodeService', error);
-      return { ok: false, error: 'invalid_code' };
+      return { ok: false, error: classifyJoinRpcTransportError(error) };
     }
 
     if (!data) {
