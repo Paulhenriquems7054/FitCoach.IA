@@ -1,8 +1,8 @@
 /**
- * Configuração BYOK — chave Gemini individual do aluno (Fase IA-A.1 / IA-A.2.4).
+ * Configuração BYOK — ativação guiada do Coach Virtual (Fase IA-A.1 / IA-A.2.4).
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Alert } from '../components/ui/Alert';
@@ -14,7 +14,6 @@ import {
   validateAndSaveByokCredential,
   type ByokCredentialStatus,
 } from '../services/byokCredentialService';
-import { maskCredentialHint } from '../utils/byokRedact';
 import { BYOK_INVALID_KEY, ByokError } from '../services/byokErrors';
 import { purgeLegacyApiKeysFromLocalStorage } from '../constants/apiConfig';
 import { isEligibleStudentForIndividualAi } from '../services/studentAiProfile';
@@ -31,12 +30,8 @@ import {
   isPlatformSuperAdminAuthorized,
 } from '../services/platformAuthorizationService';
 import { STUDENT_AI_INDIVIDUAL_TERMS_VERSION } from '../services/studentAiConsentConstants';
-
-const MODEL_OPTIONS = [
-  { value: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash (recomendado)' },
-  { value: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
-  { value: 'gemini-flash-lite-latest', label: 'Flash Lite (chatbot)' },
-];
+import { getStudentAiEligibility } from '../services/invokeAiWithPolicy';
+import { CoachByokActivationWizard } from '../components/coach/CoachByokActivationWizard';
 
 const AiCredentialsPage: React.FC = () => {
   const { navigate } = useRouter();
@@ -51,6 +46,10 @@ const AiCredentialsPage: React.FC = () => {
   const [defaultModel, setDefaultModel] = useState('gemini-1.5-flash');
   const [saving, setSaving] = useState(false);
   const [optInIntent, setOptInIntent] = useState(false);
+  const [chatEligibilityAllowed, setChatEligibilityAllowed] = useState(false);
+  const [chatEligibilityMessage, setChatEligibilityMessage] = useState<string | undefined>();
+
+  const loadGenerationRef = useRef(0);
 
   const platformDev = user?.id ? isPlatformDeveloperAuthorized(user.id) : false;
   const platformSa = user?.id ? isPlatformSuperAdminAuthorized(user.id) : false;
@@ -59,7 +58,28 @@ const AiCredentialsPage: React.FC = () => {
     platformSuperAdmin: platformSa,
   });
 
-  const loadStatus = async () => {
+  const refreshChatEligibility = useCallback(async (expectedUserId: string) => {
+    const eligibility = await getStudentAiEligibility();
+    if (user?.id !== expectedUserId) return;
+    setChatEligibilityAllowed(eligibility.allowed);
+    setChatEligibilityMessage(eligibility.message);
+  }, [user?.id]);
+
+  const resetTransientStateForUserChange = useCallback(() => {
+    setApiKeyInput('');
+    setSaving(false);
+    setStatus({ configured: false });
+    setConsentOptedIn(false);
+    setConsentKnowledge('unknown');
+    setConsentTermsVersion(null);
+    setOptInIntent(false);
+    setChatEligibilityAllowed(false);
+    setChatEligibilityMessage(undefined);
+    setDefaultModel('gemini-1.5-flash');
+  }, []);
+
+  const loadStatus = useCallback(async (expectedUserId: string) => {
+    const generation = ++loadGenerationRef.current;
     setLoading(true);
     try {
       purgeLegacyApiKeysFromLocalStorage();
@@ -67,6 +87,7 @@ const AiCredentialsPage: React.FC = () => {
         fetchByokCredentialStatus(),
         fetchStudentAiConsentStatus(),
       ]);
+      if (loadGenerationRef.current !== generation || user?.id !== expectedUserId) return;
       setStatus(s);
       setConsentKnowledge(consent.knowledge);
       if (consent.knowledge === 'known') {
@@ -75,14 +96,33 @@ const AiCredentialsPage: React.FC = () => {
         setOptInIntent(Boolean(consent.opted_in));
       }
       if (s.default_model) setDefaultModel(s.default_model);
+      await refreshChatEligibility(expectedUserId);
     } finally {
-      setLoading(false);
+      if (loadGenerationRef.current === generation && user?.id === expectedUserId) {
+        setLoading(false);
+      }
     }
-  };
+  }, [refreshChatEligibility, user?.id]);
 
   useEffect(() => {
-    loadStatus();
-  }, []);
+    const userId = user?.id;
+    if (!userId) {
+      loadGenerationRef.current += 1;
+      resetTransientStateForUserChange();
+      setLoading(false);
+      return;
+    }
+    resetTransientStateForUserChange();
+    void loadStatus(userId);
+  }, [user?.id, loadStatus, resetTransientStateForUserChange]);
+
+  useEffect(() => {
+    const hash = typeof window !== 'undefined' ? window.location.hash : '';
+    if (hash.includes('ativar') || hash.includes('wizard=1')) {
+      const el = document.getElementById('ativar-coach');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [loading, studentEligible]);
 
   const handleConfirmConsent = async () => {
     if (!studentEligible) {
@@ -104,6 +144,7 @@ const AiCredentialsPage: React.FC = () => {
       setConsentOptedIn(true);
       setConsentTermsVersion(STUDENT_AI_INDIVIDUAL_TERMS_VERSION);
       showSuccess('Adesão registrada. Agora você pode cadastrar sua chave Gemini.');
+      if (user?.id) await refreshChatEligibility(user.id);
     } finally {
       setSaving(false);
     }
@@ -116,6 +157,7 @@ const AiCredentialsPage: React.FC = () => {
       if (result.success) {
         setStatus({ configured: false });
         showSuccess('Chave removida no servidor.');
+        if (user?.id) await refreshChatEligibility(user.id);
       } else {
         showError('Não foi possível remover a chave. Tente novamente.');
       }
@@ -146,9 +188,8 @@ const AiCredentialsPage: React.FC = () => {
       const next = await validateAndSaveByokCredential(apiKeyInput.trim(), defaultModel);
       setStatus(next);
       setApiKeyInput('');
-      showSuccess(
-        'Chave salva com validação estrutural. O uso na IA utiliza sua conta Google via proxy autenticado.',
-      );
+      showSuccess('Chave salva com segurança no servidor. Faça o teste de conexão na etapa 3.');
+      if (user?.id) await refreshChatEligibility(user.id);
     } catch (e) {
       if (e instanceof ByokError && e.code === BYOK_INVALID_KEY) {
         showError(e.message);
@@ -160,6 +201,10 @@ const AiCredentialsPage: React.FC = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleCancelKeyEntry = () => {
+    setApiKeyInput('');
   };
 
   const handleRevoke = async () => {
@@ -184,6 +229,7 @@ const AiCredentialsPage: React.FC = () => {
           'O consentimento foi revogado, mas a remoção da chave no servidor falhou. Tente revogar novamente.',
         );
       }
+      if (user?.id) await refreshChatEligibility(user.id);
     } catch {
       showError('Falha ao desativar a IA.');
     } finally {
@@ -205,6 +251,7 @@ const AiCredentialsPage: React.FC = () => {
       showSuccess(
         'Adesão à IA revogada. Novas chamadas à IA estão bloqueadas. Treinos e histórico não são afetados.',
       );
+      if (user?.id) await refreshChatEligibility(user.id);
     } finally {
       setSaving(false);
     }
@@ -215,16 +262,21 @@ const AiCredentialsPage: React.FC = () => {
       consentKnowledge === 'unknown' || consentOptedIn || status.configured;
     return (
       <div className="max-w-2xl mx-auto space-y-6">
-        <Alert variant="info">
+        <Alert type="info" title="IA opcional">
           A IA opcional não está disponível para o seu perfil atual. Treinos e evolução continuam
           normais. Se você já aderiu antes como aluno, pode encerrar a adesão e remover sua chave
           abaixo.
         </Alert>
         {consentKnowledge === 'unknown' && (
-          <Alert variant="warning">
-            Não foi possível verificar o estado da adesão no servidor. Os botões de encerramento
-            usam apenas o backend autenticado; confirme o resultado após a operação.
-            <Button type="button" variant="secondary" className="mt-2" onClick={() => loadStatus()}>
+          <Alert type="error" title="Verificação pendente">
+            Não foi possível verificar o estado da adesão no servidor. Os botões de encerramento usam
+            apenas o backend autenticado; confirme o resultado após a operação.
+            <Button
+              type="button"
+              variant="secondary"
+              className="mt-2"
+              onClick={() => user?.id && void loadStatus(user.id)}
+            >
               Tentar novamente
             </Button>
           </Alert>
@@ -278,193 +330,36 @@ const AiCredentialsPage: React.FC = () => {
   }
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Minha IA (opcional)</h1>
+    <div className="space-y-4">
+      <div className="max-w-2xl mx-auto flex justify-end">
         <Button type="button" variant="secondary" onClick={() => navigate('/configuracoes')}>
-          Voltar
+          Voltar às configurações
         </Button>
       </div>
-
-      {consentKnowledge === 'unknown' && (
-        <Alert variant="warning">
-          Não foi possível verificar sua adesão no servidor. Cadastro de chave e uso de IA estão
-          bloqueados até a consulta voltar.
-          <Button type="button" variant="secondary" className="mt-2" onClick={() => loadStatus()}>
-            Tentar novamente
-          </Button>
-        </Alert>
-      )}
-
-      <Alert variant="info">
-        A IA <strong>não é obrigatória</strong> para treinos, histórico ou evolução. Se você optar
-        por usar, cadastre sua chave <strong>pessoal</strong> do Google Gemini. O FitCoach.IA{' '}
-        <strong>não garante</strong> uso gratuito: custos e limites dependem da{' '}
-        <strong>sua conta Google</strong> e das políticas do Google. Academia e personal{' '}
-        <strong>não</strong> fornecem nem pagam essa chave nem o consumo de IA.
-      </Alert>
-
-      <Card>
-        <div className="p-6 space-y-4">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Adesão explícita</h2>
-          <p className="text-xs text-slate-500">
-            Versão dos termos técnicos registrada:{' '}
-            <code>{STUDENT_AI_INDIVIDUAL_TERMS_VERSION}</code>
-            {consentTermsVersion && consentOptedIn
-              ? ` (ativa: ${consentTermsVersion})`
-              : ' (conteúdo jurídico completo sujeito a aprovação formal)'}
-          </p>
-          <label className="flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={optInIntent}
-              onChange={(e) => setOptInIntent(e.target.checked)}
-              disabled={consentOptedIn && loading === false}
-            />
-            <span>
-              Li e aceito utilizar a IA opcional do FitCoach com minha própria chave Google Gemini,
-              entendendo que sou responsável pela minha conta Google, pelos custos e pelas condições
-              do provedor.
-            </span>
-          </label>
-          {consentOptedIn ? (
-            <p className="text-xs text-emerald-600 dark:text-emerald-400">
-              Adesão ativa no servidor. Revogar a adesão bloqueia novas chamadas à IA imediatamente.
-            </p>
-          ) : (
-            <Button
-              type="button"
-              onClick={handleConfirmConsent}
-              disabled={saving || !optInIntent || consentKnowledge === 'unknown'}
-            >
-              Confirmar adesão
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={handleDisableAiOnly}
-            disabled={saving || !consentOptedIn}
-          >
-            Revogar adesão (manter treinos)
-          </Button>
-        </div>
-      </Card>
-
-      <Card>
-        <div className="p-6 space-y-4">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Status BYOK</h2>
-          {loading ? (
-            <p className="text-sm text-slate-500">Carregando…</p>
-          ) : (
-            <ul className="text-sm text-slate-700 dark:text-slate-300 space-y-1">
-              <li>
-                <strong>Adesão:</strong>{' '}
-                {consentKnowledge === 'unknown'
-                  ? 'Não verificado'
-                  : consentOptedIn
-                    ? 'Ativa'
-                    : 'Não confirmada'}
-              </li>
-              <li>
-                <strong>Chave configurada:</strong> {status.configured ? 'Sim' : 'Não'}
-              </li>
-              {status.configured && (
-                <>
-                  <li>
-                    <strong>Identificador:</strong>{' '}
-                    {maskCredentialHint(status.credential_hint ?? null)}
-                  </li>
-                  <li>
-                    <strong>Modelo padrão:</strong> {status.default_model ?? '—'}
-                  </li>
-                  <li>
-                    <strong>Última validação:</strong>{' '}
-                    {status.last_validated_at
-                      ? new Date(status.last_validated_at).toLocaleString('pt-BR')
-                      : '—'}
-                  </li>
-                </>
-              )}
-            </ul>
-          )}
-        </div>
-      </Card>
-
-      <Card>
-        <div className="p-6 space-y-4">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
-            {status.configured ? 'Substituir chave' : 'Cadastrar chave'}
-          </h2>
-          <p className="text-sm text-slate-500">
-            Crie uma chave na sua conta em{' '}
-            <a
-              href="https://aistudio.google.com/apikey"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-primary-600 underline"
-            >
-              Google AI Studio
-            </a>
-            . A validação nesta tela é estrutural; o Google pode cobrar conforme sua configuração de
-            conta.
-          </p>
-
-          <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
-            Chave da API Gemini
-            <input
-              type="password"
-              autoComplete="off"
-              className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
-              value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder="Cole sua chave aqui"
-              disabled={!consentOptedIn}
-            />
-          </label>
-
-          <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
-            Modelo padrão
-            <select
-              className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
-              value={defaultModel}
-              onChange={(e) => setDefaultModel(e.target.value)}
-              disabled={!consentOptedIn}
-            >
-              {MODEL_OPTIONS.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="flex flex-wrap gap-3">
-            <Button
-              type="button"
-              onClick={handleSave}
-              disabled={saving || !consentOptedIn || consentKnowledge === 'unknown'}
-            >
-              Salvar chave
-            </Button>
-            {(status.configured || consentOptedIn) && (
-              <Button type="button" variant="secondary" onClick={handleRevoke} disabled={saving}>
-                Desativar IA e revogar chave
-              </Button>
-            )}
-          </div>
-        </div>
-      </Card>
-
-      <Card>
-        <div className="p-6 text-sm text-slate-600 dark:text-slate-400 space-y-2">
-          <p>
-            <strong>Voz ao vivo (Gemini Live):</strong> indisponível nesta fase. Chat por texto e
-            análises usam sua chave apenas via proxy autenticado (Edge).
-          </p>
-        </div>
-      </Card>
+      <CoachByokActivationWizard
+        loading={loading}
+        saving={saving}
+        status={status}
+        consentKnowledge={consentKnowledge}
+        consentOptedIn={consentOptedIn}
+        consentTermsVersion={consentTermsVersion}
+        optInIntent={optInIntent}
+        setOptInIntent={setOptInIntent}
+        apiKeyInput={apiKeyInput}
+        setApiKeyInput={setApiKeyInput}
+        defaultModel={defaultModel}
+        setDefaultModel={setDefaultModel}
+        chatEligibilityAllowed={chatEligibilityAllowed}
+        chatEligibilityMessage={chatEligibilityMessage}
+        ownerUserId={user?.id ?? null}
+        onConfirmConsent={handleConfirmConsent}
+        onSaveKey={handleSave}
+        onCancelKeyEntry={handleCancelKeyEntry}
+        onDisableAiOnly={handleDisableAiOnly}
+        onRevoke={handleRevoke}
+        onRetryCredentialRevoke={handleRetryCredentialRevoke}
+        onRefresh={() => user?.id && void loadStatus(user.id)}
+      />
     </div>
   );
 };

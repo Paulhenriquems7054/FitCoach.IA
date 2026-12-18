@@ -30,6 +30,13 @@ describe('listCompaniesForPlatformSuperAdmin', () => {
             owner_id: null,
             status: 'active',
             payment_status: 'paid',
+            payments_count: 2,
+            last_payment_amount: 350,
+            last_payment_received_at: '2026-02-01T00:00:00.000Z',
+            last_payment_method: 'manual_pix',
+            started_at: '2026-01-01T00:00:00.000Z',
+            licenses_used: 5,
+            access_granted_at: '2026-01-02T10:00:00.000Z',
           },
         ],
       },
@@ -39,6 +46,10 @@ describe('listCompaniesForPlatformSuperAdmin', () => {
     expect(res.ok).toBe(true);
     expect(res.companies[0].joinCode).toBe('ACADEMIATESTE');
     expect(res.companies[0].ownerId).toBeNull();
+    expect(res.companies[0].paymentsCount).toBe(2);
+    expect(res.companies[0].lastPaymentAmount).toBe(350);
+    expect(res.companies[0].licensesUsed).toBe(5);
+    expect(res.companies[0].startedAt).toContain('2026');
   });
 
   it('detecta RPC 036 não deployada', async () => {

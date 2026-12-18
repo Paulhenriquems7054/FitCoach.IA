@@ -2,6 +2,7 @@ import type { User, ModerationResult, WellnessPlan, ProgressAnalysis } from '../
 import { generateWellnessPlanOffline, generateWeeklyReportOffline, isOnline } from './offlineService';
 import { logger } from '../utils/logger';
 import { invokeAiWithPolicy } from './invokeAiWithPolicy';
+import { completeAI } from './ai';
 import { isByokNotConfigured, byokSetupMessage } from './byokErrors';
 import {
   isStudentAiPolicyError,
@@ -108,11 +109,14 @@ export const getAICoachTip = async (user: User): Promise<string> => {
     `;
 
   try {
-    const { text } = await invokeAiWithPolicy(
+    // Fase IA-A.5.3 — fluxo piloto via AI Gateway (BYOK inalterado por baixo).
+    const { text } = await completeAI(
       {
+        providerId: 'gemini_byok',
         feature: 'coach_tip',
-        model: 'gemini-1.5-flash',
         prompt,
+        scope: { kind: 'student_personal' },
+        generation: { model: 'gemini-1.5-flash' },
       },
       { expectedUserId: user.id as string },
     );

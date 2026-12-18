@@ -1,25 +1,19 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   isCaktoPaidEvent,
   resolveCaktoIdempotencyKey,
   resolveCaktoTransactionId,
   validateCaktoB2CAmount,
 } from "../_shared/cakto_webhook_billing.ts";
+import { createServiceClient } from "../_shared/auth.ts";
 import { timingSafeEqualString } from "../_shared/secret_compare.ts";
-
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
 // Segredo compartilhado (header x-webhook-secret) — conforme configuração documentada no projeto.
 // Não há documentação pública de HMAC no repositório; não inventar outro algoritmo aqui.
 const CAKTO_WEBHOOK_SECRET = Deno.env.get("CAKTO_WEBHOOK_SECRET");
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { persistSession: false },
-});
-
 serve(async (req: Request) => {
+  const supabase = createServiceClient();
   try {
     if (req.method !== "POST") {
       return new Response("Method not allowed", { status: 405 });

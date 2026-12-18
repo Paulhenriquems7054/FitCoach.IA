@@ -53,6 +53,28 @@
 | 44 | `051_ia_a26_byok_rate_profile_gate_fix.sql` | **IA-A.2.6** — BYOK no rate consume sem inflight; `assert_student_ai_individual_profile_only`; REVOKE profile gate; `users.role=developer`; **após 031 e 050** |
 | 45 | `052_ia_a28_owner_teardown_consent_optout.sql` | **IA-A.2.8** — `set_student_ai_individual_consent`: opt-out só `auth.uid()` (titular); opt-in mantém gate aluno; **após 051** |
 | 46 | `053_user_insert_onde2_hosted_align.sql` | **A43.5 Onda 2** — `assert_users_self_service_insert` (sem trial), `handle_new_user` + GUC, trigger INSERT OR UPDATE (046), policy `auth.uid() = id`; **após 046** e **Onda 1 REVOKE** no Hosted |
+| 47 | `054_resolve_coach_context.sql` | **IA-A.5.5-R4** — RPC `public.resolve_coach_context(TEXT, UUID)` (contexto autoritativo Coach Virtual / piloto `getAICoachTip` via AI Gateway); `SECURITY DEFINER`, `auth.uid()`, fail-closed legado; **após 023** (`company_licenses` / `seat_role`) e **040** (`company_memberships`); legado academia **012b–015** recomendado se B2B ativo; ortogonal a BYOK **030–052**; **arquivo no repositório — ainda não aplicada no Supabase Hosted** (`dbugchiwqwnrnnnsszel`; autorização **P7** e runbook `docs/audits/FASE_IA_A5_6_3_RUNBOOK_APLICACAO_RPC_054.md`) |
+| 48 | `055_company_payment_records_master.sql` | **MASTER-02** — `company_payment_records`, registrar/listar PIX, listagem Master enriquecida; **após 017, 036**; **não libera acesso** |
+| 49 | `056_company_contract_access_master.sql` | **MASTER-03** — vigência, `release`/`suspend`/`reactivate`, eventos `master_%`; **após 055** |
+| 50 | `057_master_finance_access_hardening.sql` | **MASTER-03.1** — confirmar/anular PIX, 037 endurecida, `redeem`/`release` reforçados; **substitui corpo legado da 037** — **após 056** |
+| 51 | `058_master_operational_access_consolidation.sql` | **MASTER-03.3** — RPC `check_company_operational_access`, provision `pending_payment` → `inactive`; **após 057** |
+| 52 | `059_check_company_operational_access_hardening.sql` | **MASTER-03.5** — auth tenant + retorno mínimo na RPC check; **após 058** |
+
+### Pacote Painel Master (financeiro + acesso) — ordem obrigatória
+
+Aplicar **sempre em sequência** no mesmo ambiente (dev/prod compartilhado: somente com autorização explícita):
+
+`055` → `056` → `057` → `058` → `059`
+
+- **Aplicação parcial não** conclui o endurecimento (ex.: só `055` ou só `056`).
+- **`057` é necessária** para substituir a lógica legada de `update_company_for_platform_super_admin` (arquivo `037` no repo ainda documenta a versão antiga; no banco, `057` faz `CREATE OR REPLACE`).
+- **`058`** alinha middleware/app com PostgreSQL (`check_company_operational_access`).
+- **`059`** endurece a RPC check (vínculo tenant + resposta mínima).
+- Pós-apply: [`docs/audits/MASTER_035_POST_APPLY_HOMOLOGACAO.md`](audits/MASTER_035_POST_APPLY_HOMOLOGACAO.md) + [`docs/sql/MASTER_035_HOSTED_READ_ONLY.sql`](sql/MASTER_035_HOSTED_READ_ONLY.sql).
+- **Frontend + backend** devem ser homologados na **mesma release** (modais Contrato/Financeiro/Editar + RPCs acima).
+- O projeto **não possui** Supabase staging separado: tratar apply como operação de produção com backup e smoke tests.
+
+Política por modalidade: `docs/COMMERCIAL_KIND_ACCESS_POLICY.md`.
 
 **Pré-requisitos:** tabelas `users`, `user_subscriptions`, `subscription_plans`, `recharges`, `companies`, `company_licenses`, `b2b_codes`, `cakto_webhooks`, função `get_active_licenses_count`.
 

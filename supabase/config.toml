@@ -1,0 +1,29 @@
+# G2.1 — verify_jwt por função (aplicar no deploy G2.2; não altera Dashboard até deploy/link).
+# Ref: https://supabase.com/docs/guides/functions/auth-headers
+
+[functions.ai-proxy]
+verify_jwt = true
+
+[functions.ai-byok-credential]
+verify_jwt = true
+
+[functions.platform-provision-gym-admin]
+verify_jwt = true
+
+[functions.create-checkout-session]
+verify_jwt = true
+
+[functions.get-checkout-session]
+verify_jwt = true
+
+[functions.cakto-webhook]
+verify_jwt = false
+
+[functions.stripe-webhook]
+verify_jwt = false
+
+[functions.check-subscription-renewals]
+verify_jwt = false
+
+[functions.send-email]
+verify_jwt = false

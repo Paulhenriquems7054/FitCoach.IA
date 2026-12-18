@@ -66,6 +66,15 @@ export interface PlatformCompanyListItem {
   ownerId: string | null;
   expiresAt: string | null;
   createdAt: string;
+  /** MASTER-02 — histórico financeiro (RPC 055, enriquecimento da listagem) */
+  paymentsCount?: number;
+  lastPaymentAmount?: number | null;
+  lastPaymentReceivedAt?: string | null;
+  lastPaymentMethod?: string | null;
+  startedAt?: string | null;
+  accessGrantedAt?: string | null;
+  licensesUsed?: number;
+  confirmedPaymentsCount?: number;
 }
 
 export interface CompanySummary {
@@ -311,6 +320,20 @@ export async function listCompaniesForPlatformSuperAdmin(): Promise<{
         ownerId: r.owner_id != null ? String(r.owner_id) : null,
         expiresAt: r.expires_at != null ? String(r.expires_at) : null,
         createdAt: String(r.created_at ?? ''),
+        paymentsCount:
+          r.payments_count != null ? Number(r.payments_count) : undefined,
+        lastPaymentAmount:
+          r.last_payment_amount != null ? Number(r.last_payment_amount) : null,
+        lastPaymentReceivedAt:
+          r.last_payment_received_at != null ? String(r.last_payment_received_at) : null,
+        lastPaymentMethod:
+          r.last_payment_method != null ? String(r.last_payment_method) : null,
+        startedAt: r.started_at != null ? String(r.started_at) : null,
+        accessGrantedAt: r.access_granted_at != null ? String(r.access_granted_at) : null,
+        licensesUsed:
+          r.licenses_used != null ? Number(r.licenses_used) : undefined,
+        confirmedPaymentsCount:
+          r.confirmed_payments_count != null ? Number(r.confirmed_payments_count) : undefined,
       } satisfies PlatformCompanyListItem;
     });
 

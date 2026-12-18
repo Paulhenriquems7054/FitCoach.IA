@@ -21,17 +21,28 @@ import { useSubscription } from '../../hooks/useSubscription';
 import { logger } from '../../utils/logger';
 import { isDeveloper as isPlatformDeveloperUser } from '../../utils/developerUtils';
 import { RechargeModal } from '../RechargeModal';
+import { StudentAiPolicyPrompt } from '../StudentAiPolicyPrompt';
 import type { AssistantMessage } from './assistantTypes';
 
 interface TrainingCoachAssistantProps {
   isOpen: boolean;
   onClose: () => void;
   onOpen?: () => void;
+  chatAllowed?: boolean;
+  policyBlockCode?: string;
+  policyBlockMessage?: string;
 }
 
 const MAX_SESSION_TIME = 15 * 60 * 1000; // 15 minutos em milissegundos
 
-export const TrainingCoachAssistant: React.FC<TrainingCoachAssistantProps> = ({ isOpen, onClose, onOpen }) => {
+export const TrainingCoachAssistant: React.FC<TrainingCoachAssistantProps> = ({
+  isOpen,
+  onClose,
+  onOpen,
+  chatAllowed = true,
+  policyBlockCode,
+  policyBlockMessage,
+}) => {
   const { user } = useUser();
   const { showSuccess, showError } = useToast();
   const { canAccess, getRemainingMinutes, status } = useSubscription();
@@ -101,6 +112,15 @@ export const TrainingCoachAssistant: React.FC<TrainingCoachAssistantProps> = ({ 
       setConnectionStatus('disconnected');
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || chatAllowed) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, chatAllowed, onClose]);
 
   useEffect(() => {
     isMicMutedRef.current = !isMicOn;
@@ -392,12 +412,72 @@ export const TrainingCoachAssistant: React.FC<TrainingCoachAssistantProps> = ({ 
         onClick={() => onOpen?.()}
         className="fixed bottom-24 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-emerald-500 to-sky-500 text-white shadow-xl transition hover:scale-105 focus:outline-none focus:ring-4 focus:ring-emerald-300/60"
         aria-label="Abrir FitCoach.IA — coach de treino (texto e voz)"
-        title="Coach de treino — texto e voz"
+        title={chatAllowed ? 'Coach de treino — texto e voz' : 'Coach — configure Minha IA para conversar'}
       >
         <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
         </svg>
       </button>
+    );
+  }
+
+  if (!chatAllowed) {
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => onOpen?.()}
+          className="fixed bottom-24 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-emerald-500 to-sky-500 text-white shadow-xl transition hover:scale-105 focus:outline-none focus:ring-4 focus:ring-emerald-300/60"
+          aria-label="Abrir FitCoach.IA — coach de treino"
+          title="Coach — configure Minha IA"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+          </svg>
+        </button>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="coach-policy-dialog-title"
+          onClick={onClose}
+        >
+          <div
+            className="relative z-10 w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 shadow-xl pt-12 pb-4 px-1"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={onClose}
+              className="absolute right-3 top-3 z-20 rounded-full bg-white/90 p-2 text-slate-700 shadow hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              aria-label="Fechar"
+            >
+              <span aria-hidden="true">✕</span>
+            </button>
+            <div id="coach-policy-dialog-title" className="sr-only">
+              Configuração do Coach de treino
+            </div>
+            <p className="px-6 pt-2 text-sm text-slate-600 dark:text-slate-400">
+              O chat só abre quando a política de IA individual autorizar (adesão, chave e perfil no
+              servidor). Cadastrar a chave não libera o chat automaticamente sem essa autorização.
+            </p>
+            <StudentAiPolicyPrompt
+              code={policyBlockCode}
+              message={policyBlockMessage}
+              featureLabel="Coach de treino"
+            />
+            <div className="px-6 pb-2 pt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      </>
     );
   }
 

@@ -23,6 +23,16 @@ describe('validateUserAccess — multiacademia', () => {
   });
 
   it('valida licença ativa em company via RPC links antes de gym_id', async () => {
+    mockRpcLinks.mockImplementation((fn: string) => {
+      if (fn === 'check_company_operational_access') {
+        return Promise.resolve({
+          data: { ok: true, allowed: true, code: 'operational_ok' },
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
     mockFrom.mockImplementation((table: string) => {
       if (table === 'users') {
         return {

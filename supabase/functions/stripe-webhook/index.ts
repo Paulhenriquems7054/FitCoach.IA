@@ -4,7 +4,8 @@
  */
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import type { SupabaseClient } from '../_shared/supabase_js.ts';
+import { createServiceClient } from '../_shared/auth.ts';
 import { verifyStripeWebhookSignature } from '../_shared/stripe_verify.ts';
 
 const STRIPE_WEBHOOK_SECRET = Deno.env.get('STRIPE_WEBHOOK_SECRET');
@@ -44,11 +45,7 @@ serve(async (req) => {
     return jsonResponse({ error: 'Invalid event shape' }, 400);
   }
 
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL') ?? '',
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    { auth: { persistSession: false } }
-  );
+  const supabase = createServiceClient();
 
   const { error: idemError } = await supabase.from('stripe_webhook_events').insert({
     id: event.id,
@@ -85,7 +82,7 @@ serve(async (req) => {
 });
 
 async function handleCheckoutCompleted(
-  supabase: ReturnType<typeof createClient>,
+  supabase: SupabaseClient,
   session: Record<string, unknown>
 ) {
   const paymentStatus = session.payment_status as string | undefined;
@@ -187,7 +184,7 @@ async function handleCheckoutCompleted(
 }
 
 async function handleSubscriptionLifecycle(
-  supabase: ReturnType<typeof createClient>,
+  supabase: SupabaseClient,
   subscription: Record<string, unknown>,
   eventType: string
 ) {

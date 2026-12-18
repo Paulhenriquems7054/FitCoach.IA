@@ -199,11 +199,16 @@ export function initSupabase(): SupabaseClient<Database> {
   }
 
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-  const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+  const publishableKey =
+    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+    import.meta.env.VITE_SUPABASE_ANON_KEY;
+  const supabaseAnonKey = publishableKey;
 
   // Verificar se as variáveis estão configuradas
   const urlIsExample = supabaseUrl && (supabaseUrl.includes('seu-projeto') || supabaseUrl === 'https://seu-projeto.supabase.co');
-  const keyIsExample = supabaseAnonKey && (supabaseAnonKey.includes('sua_chave') || supabaseAnonKey === 'sua_chave_anon_key_aqui');
+  const keyIsExample =
+    supabaseAnonKey &&
+    (supabaseAnonKey.includes('sua_chave') || supabaseAnonKey === 'sua_chave_anon_key_aqui');
 
   if (!supabaseUrl || !supabaseAnonKey || urlIsExample || keyIsExample) {
     // Diagnóstico mais detalhado

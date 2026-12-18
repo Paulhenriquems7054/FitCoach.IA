@@ -22,5 +22,17 @@ export function isEligibleStudentForIndividualAi(
   if (user.accessBlocked) return false;
   if (user.gymRole && BLOCKED_GYM_ROLES.has(user.gymRole)) return false;
   if (user.tenantRole && BLOCKED_TENANT_ROLES.has(user.tenantRole)) return false;
-  return user.tenantRole === 'student' || user.gymRole === 'student';
+
+  if (user.tenantRole === 'student' || user.gymRole === 'student') return true;
+  if (user.role === 'user' && !user.tenantRole && !user.gymRole) return true;
+  if ((user.academyId || user.gymId) && user.tenantRole !== 'admin_academy') return true;
+  return false;
+}
+
+/** Alias UX (FAB do coach no Layout). */
+export function isCoachUiVisible(
+  user: User | null | undefined,
+  options?: StudentAiProfileOptions,
+): boolean {
+  return isEligibleStudentForIndividualAi(user, options);
 }

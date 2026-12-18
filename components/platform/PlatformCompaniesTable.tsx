@@ -2,6 +2,36 @@ import React from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import type { PlatformCompanyListItem } from '../../services/companyService';
+import { deriveOperationalLabel, daysRemaining } from '../../services/platformCompanyAccessService';
+
+function formatShortMoney(amount: number): string {
+  try {
+    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(amount);
+  } catch {
+    return String(amount);
+  }
+}
+
+function financeBadge(c: PlatformCompanyListItem): { label: string; className: string } {
+  const count = c.paymentsCount ?? 0;
+  const hasLast = c.lastPaymentReceivedAt != null;
+  if (count === 0 && !hasLast) {
+    return {
+      label: 'Sem registro PIX',
+      className: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400',
+    };
+  }
+  if (c.paymentStatus !== 'paid') {
+    return {
+      label: 'PIX registrado · acesso pendente',
+      className: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200',
+    };
+  }
+  return {
+    label: 'PIX + comercial pago',
+    className: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200',
+  };
+}
 
 interface PlatformCompaniesTableProps {
   companies: PlatformCompanyListItem[];
@@ -9,6 +39,8 @@ interface PlatformCompaniesTableProps {
   error: string | null;
   onRefresh: () => void;
   onEditCompany?: (company: PlatformCompanyListItem) => void;
+  onFinanceCompany?: (company: PlatformCompanyListItem) => void;
+  onContractCompany?: (company: PlatformCompanyListItem) => void;
   compact?: boolean;
 }
 
@@ -18,6 +50,8 @@ export const PlatformCompaniesTable: React.FC<PlatformCompaniesTableProps> = ({
   error,
   onRefresh,
   onEditCompany,
+  onFinanceCompany,
+  onContractCompany,
   compact = false,
 }) => {
   const copy = (text: string) => {
@@ -69,7 +103,9 @@ export const PlatformCompaniesTable: React.FC<PlatformCompaniesTableProps> = ({
                 <th className="py-2 pr-3 font-medium text-slate-600 dark:text-slate-400">Código alunos</th>
                 <th className="py-2 pr-3 font-medium text-slate-600 dark:text-slate-400">Admin</th>
                 <th className="py-2 pr-3 font-medium text-slate-600 dark:text-slate-400">Owner</th>
-                {onEditCompany && (
+                <th className="py-2 pr-3 font-medium text-slate-600 dark:text-slate-400">Contrato / acesso</th>
+                <th className="py-2 pr-3 font-medium text-slate-600 dark:text-slate-400">Financeiro</th>
+                {(onEditCompany || onFinanceCompany || onContractCompany) && (
                   <th className="py-2 font-medium text-slate-600 dark:text-slate-400">Ações</th>
                 )}
               </tr>
@@ -114,11 +150,65 @@ export const PlatformCompaniesTable: React.FC<PlatformCompaniesTableProps> = ({
                       <span className="text-amber-600 dark:text-amber-400 text-xs">Sem owner</span>
                     )}
                   </td>
-                  {onEditCompany && (
+                  <td className="py-3 pr-3 text-xs">
+                    <div className="font-medium text-slate-800 dark:text-slate-200">
+                      {deriveOperationalLabel(c)}
+                    </div>
+                    {c.expiresAt && (
+                      <div className="text-slate-500">
+                        Fim: {new Date(c.expiresAt).toLocaleDateString('pt-BR')}
+                        {daysRemaining(c.expiresAt) != null && ` (${daysRemaining(c.expiresAt)}d)`}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-3 pr-3">
+                    {(() => {
+                      const b = financeBadge(c);
+                      return (
+                        <div className="space-y-1">
+                          <span className={`inline-block text-xs px-2 py-0.5 rounded-full ${b.className}`}>
+                            {b.label}
+                          </span>
+                          {c.lastPaymentReceivedAt && c.lastPaymentAmount != null && (
+                            <div className="text-xs text-slate-500">
+                              Último: {formatShortMoney(c.lastPaymentAmount)} —{' '}
+                              {new Date(c.lastPaymentReceivedAt).toLocaleDateString('pt-BR')}
+                            </div>
+                          )}
+                          <div className="text-xs text-slate-500">Acesso: {c.paymentStatus}</div>
+                        </div>
+                      );
+                    })()}
+                  </td>
+                  {(onEditCompany || onFinanceCompany || onContractCompany) && (
                     <td className="py-3">
-                      <Button type="button" size="sm" variant="secondary" onClick={() => onEditCompany(c)}>
-                        Editar
-                      </Button>
+                      <div className="flex flex-wrap gap-1">
+                        {onContractCompany && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => onContractCompany(c)}
+                          >
+                            Contrato
+                          </Button>
+                        )}
+                        {onFinanceCompany && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => onFinanceCompany(c)}
+                          >
+                            Financeiro
+                          </Button>
+                        )}
+                        {onEditCompany && (
+                          <Button type="button" size="sm" variant="secondary" onClick={() => onEditCompany(c)}>
+                            Editar
+                          </Button>
+                        )}
+                      </div>
                     </td>
                   )}
                 </tr>

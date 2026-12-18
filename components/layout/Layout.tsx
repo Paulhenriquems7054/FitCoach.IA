@@ -12,8 +12,9 @@ import { TrialExpiredPaywall } from '../TrialExpiredPaywall';
 import { AiTrialCounter } from '../AiTrialCounter';
 import { useUser } from '../../context/UserContext';
 import { getAccountType } from '../../utils/accountType';
-import { isEligibleStudentForIndividualAi } from '../../services/studentAiProfile';
+import { isCoachUiVisible, isEligibleStudentForIndividualAi } from '../../services/studentAiProfile';
 import { getStudentAiEligibility } from '../../services/invokeAiWithPolicy';
+import { getSupabaseClient } from '../../services/supabaseService';
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -29,27 +30,66 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const isBlocked = user.gymRole === 'student' && user.accessBlocked;
   const accountType = getAccountType(user);
   
-  /** Coach IA opcional — somente aluno com política individual (IA-A.1). */
+  /** Perfil aluno elegível ao Coach (FAB visível); chat só com BYOK + opt-in (IA-A.1). */
+  const [hasCompanyStudentLink, setHasCompanyStudentLink] = React.useState(false);
+  const showCoachForStudent =
+    Boolean(user?.id) &&
+    (isCoachUiVisible(user) || hasCompanyStudentLink);
   const [hasAiAccess, setHasAiAccess] = React.useState(false);
+  const [aiBlockCode, setAiBlockCode] = React.useState<string | undefined>();
+  const [aiBlockMessage, setAiBlockMessage] = React.useState<string | undefined>();
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const loadCompanyLinks = async () => {
+      if (!user?.id) {
+        setHasCompanyStudentLink(false);
+        return;
+      }
+      try {
+        const supabase = getSupabaseClient();
+        const { data, error } = await supabase.rpc('get_user_company_links');
+        if (cancelled || error || !data || typeof data !== 'object') {
+          if (!cancelled) setHasCompanyStudentLink(false);
+          return;
+        }
+        const row = data as { ok?: boolean; licenses?: unknown[] };
+        const licenses = Array.isArray(row.licenses) ? row.licenses : [];
+        setHasCompanyStudentLink(Boolean(row.ok) && licenses.length > 0);
+      } catch {
+        if (!cancelled) setHasCompanyStudentLink(false);
+      }
+    };
+    void loadCompanyLinks();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
 
   React.useEffect(() => {
     const checkAiAccess = async () => {
-      if (!user?.id || !isEligibleStudentForIndividualAi(user)) {
+      if (!showCoachForStudent) {
         setHasAiAccess(false);
+        setAiBlockCode(undefined);
+        setAiBlockMessage(undefined);
         return;
       }
       try {
         const eligibility = await getStudentAiEligibility();
         setHasAiAccess(eligibility.allowed);
+        setAiBlockCode(eligibility.code);
+        setAiBlockMessage(eligibility.message);
       } catch {
         setHasAiAccess(false);
+        setAiBlockCode(undefined);
+        setAiBlockMessage(undefined);
       }
     };
 
     checkAiAccess();
     const interval = setInterval(checkAiAccess, 60000);
     return () => clearInterval(interval);
-  }, [user]);
+  }, [user, showCoachForStudent]);
 
   return (
     <div className="min-h-screen text-slate-800 dark:text-slate-200 transition-colors duration-300">
@@ -85,12 +125,15 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
         </div>
       )}
-      {/* IA Unificada: desabilitada para PERSONAL (USER_PERSONAL) e quando não tem acesso à IA */}
-      {!isBlocked && hasAiAccess && (
-        <TrainingCoachAssistant 
+      {/* Coach: ícone para aluno elegível; uso do chat exige política BYOK (hasAiAccess). */}
+      {!isBlocked && showCoachForStudent && (
+        <TrainingCoachAssistant
           isOpen={coachAssistantOpen}
           onOpen={() => setCoachAssistantOpen(true)}
           onClose={() => setCoachAssistantOpen(false)}
+          chatAllowed={hasAiAccess}
+          policyBlockCode={aiBlockCode}
+          policyBlockMessage={aiBlockMessage}
         />
       )}
     </div>

@@ -14,7 +14,7 @@ export default defineConfig(({ mode }) => {
       server: {
         port: 3000,
         host: '0.0.0.0',
-        strictPort: false, // Se 3000 estiver presa (ex.: Node sessão 0), usa 3001 — prefira npm run kill:ports
+        strictPort: true, // npm run dev exige 3000; use npm run dev:alt para 3001
         // Forçar fechamento limpo de conexões
         force: false,
         open: true, // Abre o navegador automaticamente

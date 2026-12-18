@@ -16,7 +16,7 @@ jest.mock('../../utils/logger', () => ({
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { isEligibleStudentForIndividualAi } from '../studentAiProfile';
+import { isCoachUiVisible, isEligibleStudentForIndividualAi } from '../studentAiProfile';
 import { assertStudentAiIndividualAccessRpc } from '../studentAiConsentService';
 import { mapBackendAccessCodeToPolicyError } from '../studentAiAccessCodes';
 
@@ -73,9 +73,40 @@ describe('studentAiProfile — matriz IA-A.2.6', () => {
       isEligibleStudentForIndividualAi({ ...student, accessBlocked: true } as any),
     ).toBe(false);
   });
-  it('B2C sem papel student', () => {
+  it('B2C role user sem tenant/gym — elegível ao coach (BYOK no servidor)', () => {
     expect(
-      isEligibleStudentForIndividualAi({ id: 'b', tenantRole: null, gymRole: undefined } as any),
+      isEligibleStudentForIndividualAi({
+        id: 'b',
+        role: 'user',
+        tenantRole: null,
+        gymRole: undefined,
+      } as any),
+    ).toBe(true);
+  });
+  it('coach FAB: B2C role user sem tenant/gym', () => {
+    expect(
+      isCoachUiVisible({ id: 'b', role: 'user', tenantRole: null, gymRole: undefined } as any),
+    ).toBe(true);
+  });
+  it('coach FAB: aluno academia com gymId mas tenant ainda null', () => {
+    expect(
+      isCoachUiVisible({
+        id: 'g',
+        role: 'user',
+        gymId: 'co-1',
+        tenantRole: null,
+        gymRole: undefined,
+      } as any),
+    ).toBe(true);
+  });
+  it('coach FAB: admin academia oculto', () => {
+    expect(
+      isCoachUiVisible({
+        id: 'adm',
+        tenantRole: 'admin_academy',
+        gymRole: 'admin',
+        role: 'user',
+      } as any),
     ).toBe(false);
   });
 });

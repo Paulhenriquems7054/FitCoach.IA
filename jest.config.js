@@ -6,7 +6,14 @@
 export default {
   preset: 'ts-jest',
   testEnvironment: 'jsdom',
-  roots: ['<rootDir>/src', '<rootDir>/components', '<rootDir>/services', '<rootDir>/auth', '<rootDir>/routes'],
+  roots: [
+    '<rootDir>/src',
+    '<rootDir>/components',
+    '<rootDir>/services',
+    '<rootDir>/auth',
+    '<rootDir>/routes',
+    '<rootDir>/supabase/functions/_shared',
+  ],
   testMatch: [
     '**/__tests__/**/*.[jt]s?(x)',
     '**/?(*.)+(spec|test).[jt]s?(x)',

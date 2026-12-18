@@ -63,15 +63,15 @@ const ERROR_MESSAGES: Record<string, string> = {
   bootstrap_failed: 'Não foi possível vincular o administrador à academia.',
   auth_create_failed: 'Falha ao criar login no Supabase Auth.',
   edge_not_deployed: 'Função de provisionamento do admin não está disponível (deploy da Edge Function necessário).',
-  rpc_not_deployed:
-    'A função de cadastro não existe no banco. Aplique as migrations 022 e 026–029 (ou 034) no Supabase SQL Editor.',
   rpc_permission_denied: 'Sem permissão para executar o cadastro no banco. Confirme papel Super Admin e GRANT da RPC.',
   not_found: 'Academia não encontrada.',
   invalid_status: 'Status inválido.',
   invalid_payment_status: 'Situação de pagamento inválida.',
+  restricted_field:
+    'Status, pagamento e vigência não podem ser alterados por esta RPC. Use Contrato, Financeiro (confirmar PIX) e Liberar acesso.',
   update_failed: 'Falha ao atualizar a academia.',
   rpc_not_deployed:
-    'Função ausente no banco. Aplique a migration 037 (edição) ou 036 (listagem) no Supabase.',
+    'Função ausente no banco. Aplique migrations 022/026–029 (provisionamento), 037/057 (edição endurecida) e 055–057 (financeiro/acesso) quando autorizado.',
 };
 
 function mapPostgrestRpcError(error: { code?: string; message?: string; details?: string }): string {
@@ -225,18 +225,13 @@ export async function provisionAcademyWithGymAdmin(
   }
 }
 
+/** MASTER-03.1 — somente cadastro; contrato/acesso/financeiro usam RPCs dedicadas. */
 export type UpdateCompanyForPlatformPayload = {
   companyId: string;
   name: string;
   email: string;
   phone?: string;
   cnpj?: string;
-  planType: Company['planType'];
-  maxLicenses: number;
-  status: 'active' | 'cancelled' | 'suspended' | 'inactive';
-  paymentStatus: string;
-  /** Se informado, recalcula validade a partir de hoje (1–1095 dias). */
-  validityDays?: number;
 };
 
 export async function updateCompanyForPlatformSuperAdmin(
@@ -251,11 +246,6 @@ export async function updateCompanyForPlatformSuperAdmin(
         email: payload.email.trim(),
         phone: payload.phone?.trim() ?? null,
         cnpj: payload.cnpj?.trim() ?? null,
-        plan_type: payload.planType,
-        max_licenses: payload.maxLicenses,
-        status: payload.status,
-        payment_status: payload.paymentStatus,
-        validity_days: payload.validityDays ?? null,
       },
     });
 

@@ -1,15 +1,13 @@
 /**
  * Edge Function send-email
  * Fase 018: autenticação interna obrigatória; sem uso legítimo no app TS em produção.
- * Depende do painel: verify_jwt não substitui autorização abaixo.
+ * Auth: apenas x-internal-email-secret (G2.1). verify_jwt=false no config.toml.
  */
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
-import { getBearerToken } from '../_shared/auth.ts';
 import { getCorsHeaders, handleOptions } from '../_shared/cors.ts';
 import { timingSafeEqualString } from '../_shared/secret_compare.ts';
 
-const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 const INTERNAL_SECRET = Deno.env.get('SEND_EMAIL_INTERNAL_SECRET') ?? '';
 const MAX_SUBJECT_LEN = 200;
 const MAX_HTML_LEN = 50_000;
@@ -22,15 +20,11 @@ interface EmailPayload {
 }
 
 function requireInternalCaller(req: Request): boolean {
-  const bearer = getBearerToken(req);
-  if (bearer && SERVICE_ROLE.length > 0 && timingSafeEqualString(bearer, SERVICE_ROLE)) {
-    return true;
+  if (INTERNAL_SECRET.length === 0) {
+    return false;
   }
   const internal = req.headers.get('x-internal-email-secret') ?? '';
-  if (INTERNAL_SECRET.length > 0 && timingSafeEqualString(internal, INTERNAL_SECRET)) {
-    return true;
-  }
-  return false;
+  return timingSafeEqualString(internal, INTERNAL_SECRET);
 }
 
 function isAllowedRecipient(to: string): boolean {

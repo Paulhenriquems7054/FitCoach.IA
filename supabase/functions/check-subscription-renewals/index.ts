@@ -9,7 +9,7 @@
  */
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createServiceClient } from '../_shared/auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -31,16 +31,7 @@ serve(async (req) => {
   }
 
   try {
-    const supabaseClient = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-      {
-        auth: {
-          autoRefreshToken: false,
-          persistSession: false,
-        },
-      }
-    );
+    const supabaseClient = createServiceClient();
 
     const expectedToken = Deno.env.get('RENEWAL_CHECK_TOKEN');
     if (!expectedToken) {
@@ -217,10 +208,7 @@ serve(async (req) => {
   } catch (error: any) {
     console.error('Renewal check error:', error);
     try {
-      const supabaseClient = createClient(
-        Deno.env.get('SUPABASE_URL') ?? '',
-        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-      );
+      const supabaseClient = createServiceClient();
       await supabaseClient.from('renewal_job_lock').delete().eq('id', 'singleton');
     } catch {
       /* ignore */

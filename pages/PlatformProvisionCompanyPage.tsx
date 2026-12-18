@@ -23,6 +23,8 @@ import {
 } from '../services/companyService';
 import { PlatformCompaniesTable } from '../components/platform/PlatformCompaniesTable';
 import { PlatformCompanyEditModal } from '../components/platform/PlatformCompanyEditModal';
+import { PlatformCompanyFinanceModal } from '../components/platform/PlatformCompanyFinanceModal';
+import { PlatformCompanyContractModal } from '../components/platform/PlatformCompanyContractModal';
 
 const PLAN_OPTIONS: { value: Company['planType']; label: string }[] = [
   { value: 'academy_starter_mini', label: 'Starter Mini' },
@@ -55,6 +57,8 @@ const PlatformProvisionCompanyPage: React.FC = () => {
   const [companiesError, setCompaniesError] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingCompany, setEditingCompany] = useState<PlatformCompanyListItem | null>(null);
+  const [financeCompany, setFinanceCompany] = useState<PlatformCompanyListItem | null>(null);
+  const [contractCompany, setContractCompany] = useState<PlatformCompanyListItem | null>(null);
 
   const loadCompanies = useCallback(async () => {
     setCompaniesLoading(true);
@@ -212,7 +216,30 @@ const PlatformProvisionCompanyPage: React.FC = () => {
         error={companiesError}
         onRefresh={() => void loadCompanies()}
         onEditCompany={setEditingCompany}
+        onFinanceCompany={setFinanceCompany}
+        onContractCompany={setContractCompany}
       />
+
+      {contractCompany && (
+        <PlatformCompanyContractModal
+          company={contractCompany}
+          onClose={() => setContractCompany(null)}
+          onSaved={() => void loadCompanies()}
+          showToast={{ success: showSuccess, error: showError }}
+          onOpenFinance={() => {
+            setFinanceCompany(contractCompany);
+          }}
+        />
+      )}
+
+      {financeCompany && (
+        <PlatformCompanyFinanceModal
+          company={financeCompany}
+          onClose={() => setFinanceCompany(null)}
+          onRegistered={() => void loadCompanies()}
+          showToast={{ success: showSuccess, error: showError }}
+        />
+      )}
 
       {editingCompany && (
         <PlatformCompanyEditModal
