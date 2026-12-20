@@ -5,7 +5,13 @@
 
 import { getSupabaseClient } from './supabaseService';
 import { logger } from '../utils/logger';
-import { AI_RATE_LIMIT, BYOK_NOT_CONFIGURED, ByokError, byokSetupMessage } from './byokErrors';
+import {
+  AI_RATE_LIMIT,
+  BYOK_INVALID_KEY,
+  BYOK_NOT_CONFIGURED,
+  ByokError,
+  byokSetupMessage,
+} from './byokErrors';
 import { redactGeminiSecrets } from '../utils/byokRedact';
 
 export type AiProxyOperation =
@@ -48,6 +54,13 @@ function mapInvokeError(error: unknown, data: unknown): never {
   const payload = data as { code?: string; error?: string; message?: string };
   if (payload?.code === 'BYOK_NOT_CONFIGURED' || payload?.error === 'byok_not_configured') {
     throw new ByokError(BYOK_NOT_CONFIGURED, byokSetupMessage());
+  }
+  if (payload?.code === 'BYOK_INVALID_KEY' || payload?.error === 'invalid_api_key') {
+    throw new ByokError(
+      BYOK_INVALID_KEY,
+      payload.message ??
+        'Chave Gemini recusada pelo Google. Gere uma nova em AI Studio e salve de novo.',
+    );
   }
   if (payload?.code === 'BYOK_LIVE_PENDING') {
     throw new ByokError('BYOK_LIVE_PENDING', payload.message ?? 'Voz ao vivo indisponível no BYOK.');

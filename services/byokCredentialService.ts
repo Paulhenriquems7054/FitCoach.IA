@@ -5,6 +5,7 @@
 import { getSupabaseClient } from './supabaseService';
 import { logger } from '../utils/logger';
 import { BYOK_EDGE_UNAVAILABLE, BYOK_INVALID_KEY, AI_RATE_LIMIT, ByokError } from './byokErrors';
+import { normalizeGeminiApiKeyInput, validateGeminiApiKeyStructural } from './byokKeyStructural';
 
 type InvokePayload = Record<string, unknown>;
 
@@ -51,10 +52,18 @@ function messageForByokInvokeFailure(
   const errCode = typeof payload?.code === 'string' ? payload.code : undefined;
   const errKey = typeof payload?.error === 'string' ? payload.error : undefined;
 
+  if (errKey === 'invalid_api_key_format') {
+    return {
+      code: BYOK_INVALID_KEY,
+      message:
+        'Formato de chave inválido. Use uma chave da API Gemini (começa com AIza), criada em aistudio.google.com/apikey, sem espaços ou aspas.',
+    };
+  }
   if (errKey === 'invalid_api_key' || errCode === 'BYOK_INVALID_KEY') {
     return {
       code: BYOK_INVALID_KEY,
-      message: 'Chave inválida ou sem permissão na API Gemini.',
+      message:
+        'O Google recusou esta chave. Crie uma nova em AI Studio, ative a API Generative Language e tente de novo (não use ID de cliente OAuth nem chave do Vertex).',
     };
   }
   if (errKey === 'encryption_not_configured' || errStr.includes('AI_CREDENTIALS_ENCRYPTION_KEY')) {
@@ -215,11 +224,20 @@ export async function validateAndSaveByokCredential(
   apiKey: string,
   defaultModel?: string | null,
 ): Promise<ByokCredentialStatus> {
+  const normalizedKey = normalizeGeminiApiKeyInput(apiKey);
+  const structural = validateGeminiApiKeyStructural(normalizedKey);
+  if (!structural.valid) {
+    throw new ByokError(
+      BYOK_INVALID_KEY,
+      'Formato de chave inválido. Cole a chave do AI Studio (AIza…) sem espaços, quebras de linha ou aspas.',
+    );
+  }
+
   const supabase = getSupabaseClient();
   const { data, error } = await supabase.functions.invoke('ai-byok-credential', {
     body: {
       action: 'upsert',
-      apiKey,
+      apiKey: normalizedKey,
       defaultModel: defaultModel ?? null,
     },
   });

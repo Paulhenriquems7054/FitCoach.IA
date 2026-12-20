@@ -6,8 +6,24 @@ const GEMINI_KEY_MIN_LEN = 20;
 const GEMINI_KEY_MAX_LEN = 256;
 const GEMINI_KEY_PATTERN = /^AIza[0-9A-Za-z_-]+$/;
 
+export function normalizeGeminiApiKeyInput(apiKey: string): string {
+  let s = (apiKey ?? '').replace(/^\uFEFF/, '').trim();
+  if (
+    (s.startsWith('"') && s.endsWith('"')) ||
+    (s.startsWith("'") && s.endsWith("'")) ||
+    (s.startsWith('`') && s.endsWith('`'))
+  ) {
+    s = s.slice(1, -1).trim();
+  }
+  const bearer = /^bearer\s+/i;
+  if (bearer.test(s)) {
+    s = s.replace(bearer, '').trim();
+  }
+  return s.replace(/\s+/g, '');
+}
+
 export function validateGeminiApiKeyStructural(apiKey: string): { valid: boolean; code?: string } {
-  const trimmed = apiKey?.trim() ?? '';
+  const trimmed = normalizeGeminiApiKeyInput(apiKey);
   if (!trimmed) {
     return { valid: false, code: 'api_key_required' };
   }

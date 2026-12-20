@@ -276,6 +276,26 @@ serve(async (req) => {
       return json({ error: e.message }, e.status);
     }
     const msg = e instanceof Error ? sanitizeErrorMessage(e.message) : 'internal_error';
+    if (/^gemini_http_(400|401|403)$/.test(msg)) {
+      return json(
+        {
+          error: 'invalid_api_key',
+          code: 'BYOK_INVALID_KEY',
+          message: 'Chave Gemini recusada pelo Google. Crie uma nova em AI Studio.',
+        },
+        400,
+      );
+    }
+    if (/^gemini_http_404$/.test(msg)) {
+      return json(
+        {
+          error: 'model_not_found',
+          code: 'AI_PROXY_FAILED',
+          message: 'Modelo não disponível para esta chave. Tente Gemini 1.5 Flash.',
+        },
+        400,
+      );
+    }
     return json({ error: msg, code: 'AI_PROXY_FAILED' }, 502);
   } finally {
     if (rateSlotAcquired && userId && supabaseForRelease) {

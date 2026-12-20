@@ -21,7 +21,7 @@ jest.mock('../../utils/logger', () => ({
   logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() },
 }));
 
-import { validateGeminiApiKeyStructural } from '../byokKeyStructural';
+import { normalizeGeminiApiKeyInput, validateGeminiApiKeyStructural } from '../byokKeyStructural';
 import { mapBackendAccessCodeToPolicyError } from '../studentAiAccessCodes';
 import {
   optInStudentAiIndividual,
@@ -42,6 +42,11 @@ describe('byokKeyStructural', () => {
   });
   it('rejeita chave curta', () => {
     expect(validateGeminiApiKeyStructural('AIza123').valid).toBe(false);
+  });
+  it('normaliza aspas e quebras de linha', () => {
+    const raw = '  "AIzaSyD' + 'a'.repeat(30) + '"  ';
+    const normalized = normalizeGeminiApiKeyInput(raw);
+    expect(validateGeminiApiKeyStructural(normalized).valid).toBe(true);
   });
 });
 

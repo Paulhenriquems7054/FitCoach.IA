@@ -16,7 +16,11 @@ import {
   upsertUserCredential,
 } from '../_shared/byok_credentials.ts';
 import { sanitizeErrorMessage } from '../_shared/byok_crypto.ts';
-import { validateGeminiApiKeyStructural } from '../_shared/gemini_key_structural.ts';
+import {
+  normalizeGeminiApiKeyInput,
+  validateGeminiApiKeyStructural,
+} from '../_shared/gemini_key_structural.ts';
+import { validateGeminiApiKey } from '../_shared/gemini_rest.ts';
 import {
   assertStudentAiIndividualAccess,
   assertStudentAiProfileOnly,
@@ -121,22 +125,45 @@ serve(async (req) => {
         return json({ error: 'rate_limit_unavailable', code: 'AI_AUTHORIZATION_UNAVAILABLE' }, 503);
       }
 
-      const apiKey = body.apiKey?.trim();
+      const apiKey = normalizeGeminiApiKeyInput(body.apiKey ?? '');
       if (!apiKey) {
         return json({ error: 'api_key_required', code: 'BYOK_INVALID_KEY' }, 400);
       }
 
       const structural = validateGeminiApiKeyStructural(apiKey);
       if (!structural.valid) {
-        return json({ error: 'invalid_api_key', valid: false, code: 'BYOK_INVALID_KEY' }, 400);
+        return json(
+          {
+            error: structural.code ?? 'invalid_api_key_format',
+            valid: false,
+            code: 'BYOK_INVALID_KEY',
+          },
+          400,
+        );
       }
 
       if (action === 'validate') {
+        const liveOk = await validateGeminiApiKey(apiKey);
+        if (!liveOk) {
+          return json({ error: 'invalid_api_key', valid: false, code: 'BYOK_INVALID_KEY' }, 400);
+        }
         return json({ valid: true });
       }
 
       const defaultModel =
         (body.defaultModel && body.defaultModel.trim()) || DEFAULT_MODEL;
+
+      const liveOk = await validateGeminiApiKey(apiKey);
+      if (!liveOk) {
+        return json(
+          {
+            error: 'invalid_api_key',
+            code: 'BYOK_INVALID_KEY',
+            detail: 'google_api_rejected',
+          },
+          400,
+        );
+      }
 
       const validatedAt = new Date().toISOString();
       await upsertUserCredential(supabase, user.id, apiKey, defaultModel, validatedAt);
