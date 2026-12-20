@@ -111,6 +111,22 @@ describe('studentAiProfile — matriz IA-A.2.6', () => {
   });
 });
 
+describe('migration 060 — gate alinhado ao studentAiProfile.ts', () => {
+  const sqlPath = path.join(
+    process.cwd(),
+    'supabase',
+    'migrations',
+    '060_ia_byok_profile_gate_align_student_ai_profile.sql',
+  );
+
+  it('existe e contém ramos B2C e licença aluno', () => {
+    const sql = fs.readFileSync(sqlPath, 'utf8');
+    expect(sql).toContain("v_saas_role = 'user'");
+    expect(sql).toContain('company_licenses');
+    expect(sql).toContain('student_academy_links');
+  });
+});
+
 describe('migration 051 — contratos esperados (arquivo local)', () => {
   const sqlPath = path.join(
     process.cwd(),

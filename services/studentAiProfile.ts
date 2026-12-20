@@ -24,7 +24,8 @@ export function isEligibleStudentForIndividualAi(
   if (user.tenantRole && BLOCKED_TENANT_ROLES.has(user.tenantRole)) return false;
 
   if (user.tenantRole === 'student' || user.gymRole === 'student') return true;
-  if (user.role === 'user' && !user.tenantRole && !user.gymRole) return true;
+  const saasRole = user.role ?? 'user';
+  if (saasRole === 'user' && !user.tenantRole && !user.gymRole) return true;
   if ((user.academyId || user.gymId) && user.tenantRole !== 'admin_academy') return true;
   return false;
 }

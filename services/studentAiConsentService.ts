@@ -19,6 +19,36 @@ export type StudentAiConsentStatus = {
   knowledge: StudentAiConsentKnowledge;
 };
 
+export type StudentAiProfileGateStatus = {
+  allowed: boolean;
+  code?: string;
+  knowledge: StudentAiConsentKnowledge;
+};
+
+/** Perfil no servidor (sem consentimento/BYOK) — espelha gate SQL pós-060. */
+export async function fetchStudentAiProfileGateStatus(): Promise<StudentAiProfileGateStatus> {
+  const supabase = getSupabaseClient();
+  const { data: session } = await supabase.auth.getSession();
+  if (!session.session) {
+    return { allowed: false, code: 'UNAUTHENTICATED', knowledge: 'known' };
+  }
+
+  const { data, error } = await supabase.rpc('assert_student_ai_individual_profile_only');
+  if (error) {
+    logger.warn('Falha ao obter perfil IA no servidor', 'studentAiConsentService', error);
+    return { allowed: false, knowledge: 'unknown' };
+  }
+  const payload = data as { allowed?: boolean; code?: string } | null;
+  if (!payload || typeof payload !== 'object') {
+    return { allowed: false, knowledge: 'unknown' };
+  }
+  return {
+    allowed: payload.allowed === true,
+    code: payload.code,
+    knowledge: 'known',
+  };
+}
+
 export async function fetchStudentAiConsentStatus(): Promise<StudentAiConsentStatus> {
   const supabase = getSupabaseClient();
   const { data: session } = await supabase.auth.getSession();
@@ -41,6 +71,46 @@ export async function fetchStudentAiConsentStatus(): Promise<StudentAiConsentSta
     opted_in_at: payload.opted_in_at,
     opted_out_at: payload.opted_out_at,
     updated_at: payload.updated_at,
+    knowledge: 'known',
+  };
+}
+
+export async function prepareStudentAiByokProfile(): Promise<{
+  allowed: boolean;
+  code?: string;
+  synced?: boolean;
+  knowledge: StudentAiConsentKnowledge;
+}> {
+  const supabase = getSupabaseClient();
+  const { data: session } = await supabase.auth.getSession();
+  if (!session.session) {
+    return { allowed: false, code: 'UNAUTHENTICATED', knowledge: 'known' };
+  }
+
+  const { data, error } = await supabase.rpc('prepare_student_ai_byok_profile');
+  if (error) {
+    const missing =
+      error.code === 'PGRST202' ||
+      /prepare_student_ai_byok_profile|Could not find the function/i.test(error.message ?? '');
+    if (missing) {
+      const fallback = await fetchStudentAiProfileGateStatus();
+      return { ...fallback, synced: false };
+    }
+    logger.warn('Falha ao preparar perfil BYOK', 'studentAiConsentService', error);
+    return { allowed: false, knowledge: 'unknown' };
+  }
+  const payload = data as {
+    allowed?: boolean;
+    code?: string;
+    synced?: boolean;
+  } | null;
+  if (!payload || typeof payload !== 'object') {
+    return { allowed: false, knowledge: 'unknown' };
+  }
+  return {
+    allowed: payload.allowed === true,
+    code: payload.code,
+    synced: payload.synced,
     knowledge: 'known',
   };
 }

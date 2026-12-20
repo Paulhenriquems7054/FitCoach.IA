@@ -46,6 +46,8 @@ export type CoachByokActivationWizardProps = {
   chatEligibilityMessage?: string;
   /** Troca de usuário — zera estado local do wizard (B1). */
   ownerUserId?: string | null;
+  /** Servidor negou perfil (gate SQL) — bloqueia adesão até sync/migration. */
+  profileGateBlocked?: boolean;
   onConfirmConsent: () => Promise<void> | void;
   onSaveKey: () => Promise<void> | void;
   onCancelKeyEntry: () => void;
@@ -72,6 +74,7 @@ export const CoachByokActivationWizard: React.FC<CoachByokActivationWizardProps>
     chatEligibilityAllowed,
     chatEligibilityMessage,
     ownerUserId,
+    profileGateBlocked = false,
     onConfirmConsent,
     onSaveKey,
     onCancelKeyEntry,
@@ -180,6 +183,8 @@ export const CoachByokActivationWizard: React.FC<CoachByokActivationWizardProps>
 
     setStep(resolveWizardStepDefault(consentOptedIn, status.configured));
   }, [loading, consentOptedIn, status.configured]);
+
+  const keyFieldsEditable = !loading && consentKnowledge !== 'unknown';
 
   const runConnectionTest = async () => {
     if (testInFlightRef.current) return;
@@ -320,10 +325,18 @@ export const CoachByokActivationWizard: React.FC<CoachByokActivationWizardProps>
                   ? ` (registrada: ${consentTermsVersion})`
                   : ' — textos informativos provisórios, sem aprovação jurídica definitiva.'}
               </p>
-              <label className="flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
+              <label
+                className={`flex items-start gap-3 text-sm text-slate-700 dark:text-slate-300 rounded-lg border-2 p-3 cursor-pointer transition ${
+                  consentOptedIn
+                    ? 'border-emerald-300 dark:border-emerald-800'
+                    : optInIntent
+                      ? 'border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/20'
+                      : 'border-primary-400 dark:border-primary-600 bg-primary-50/40 dark:bg-primary-950/20'
+                }`}
+              >
                 <input
                   type="checkbox"
-                  className="mt-1"
+                  className="mt-1 h-4 w-4 shrink-0"
                   checked={optInIntent}
                   onChange={(e) => setOptInIntent(e.target.checked)}
                   disabled={consentOptedIn}
@@ -334,13 +347,41 @@ export const CoachByokActivationWizard: React.FC<CoachByokActivationWizardProps>
                 </span>
               </label>
               {!consentOptedIn ? (
-                <Button
-                  type="button"
-                  onClick={() => void onConfirmConsent()}
-                  disabled={saving || !optInIntent || consentKnowledge === 'unknown'}
-                >
-                  Confirmar adesão
-                </Button>
+                <div className="space-y-2">
+                  <Button
+                    type="button"
+                    onClick={() => void onConfirmConsent()}
+                    disabled={saving || !optInIntent || consentKnowledge === 'unknown'}
+                  >
+                    Confirmar adesão
+                  </Button>
+                  {!optInIntent && (
+                    <p className="text-xs text-slate-500">
+                      Marque a caixa de termos acima para ativar este botão. Colar a chave da API não
+                      substitui a adesão — primeiro confirme aqui, depois use{' '}
+                      <strong>Salvar chave</strong>.
+                    </p>
+                  )}
+                  {optInIntent && consentKnowledge === 'unknown' && (
+                    <p className="text-xs text-amber-800 dark:text-amber-200">
+                      Aguardando resposta do servidor sobre adesão. Use{' '}
+                      <button
+                        type="button"
+                        className="underline font-medium"
+                        onClick={onRefresh}
+                      >
+                        Tentar novamente
+                      </button>
+                      .
+                    </p>
+                  )}
+                  {optInIntent && profileGateBlocked && consentKnowledge !== 'unknown' && (
+                    <p className="text-xs text-amber-800 dark:text-amber-200">
+                      Você pode clicar em Confirmar adesão; se o servidor recusar o perfil, siga o
+                      aviso no topo da página (migration 060 ou vínculo com a academia).
+                    </p>
+                  )}
+                </div>
               ) : (
                 <p className="text-xs text-emerald-600 dark:text-emerald-400">Adesão ativa no servidor.</p>
               )}
@@ -355,6 +396,13 @@ export const CoachByokActivationWizard: React.FC<CoachByokActivationWizardProps>
             </div>
 
             <div className="space-y-3">
+              {!consentOptedIn && consentKnowledge === 'known' && (
+                <p className="text-xs text-amber-800 dark:text-amber-200 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-3 py-2">
+                  Você pode colar a chave abaixo enquanto confirma a adesão. O botão{' '}
+                  <strong>Salvar chave</strong> só é liberado depois de{' '}
+                  <strong>Confirmar adesão</strong>.
+                </p>
+              )}
               <p className="text-sm text-slate-500">
                 {status.configured
                   ? 'Para substituir, cole a nova chave abaixo. A chave completa nunca é exibida após salvar.'
@@ -375,13 +423,13 @@ export const CoachByokActivationWizard: React.FC<CoachByokActivationWizardProps>
                     value={apiKeyInput}
                     onChange={(e) => setApiKeyInput(e.target.value)}
                     placeholder="Cole sua chave aqui"
-                    disabled={!consentOptedIn}
+                    disabled={!keyFieldsEditable}
                   />
                   <Button
                     type="button"
                     variant="secondary"
                     onClick={() => setShowApiKey((v) => !v)}
-                    disabled={!consentOptedIn}
+                    disabled={!keyFieldsEditable}
                     aria-pressed={showApiKey}
                   >
                     {showApiKey ? 'Ocultar' : 'Mostrar'}
@@ -394,7 +442,7 @@ export const CoachByokActivationWizard: React.FC<CoachByokActivationWizardProps>
                   className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
                   value={defaultModel}
                   onChange={(e) => setDefaultModel(e.target.value)}
-                  disabled={!consentOptedIn}
+                  disabled={!keyFieldsEditable}
                 >
                   {MODEL_OPTIONS.map((m) => (
                     <option key={m.value} value={m.value}>

@@ -455,16 +455,14 @@ export const TrainingCoachAssistant: React.FC<TrainingCoachAssistantProps> = ({
               <span aria-hidden="true">✕</span>
             </button>
             <div id="coach-policy-dialog-title" className="sr-only">
-              Configuração do Coach de treino
+              Ativar meu Coach Virtual
             </div>
-            <p className="px-6 pt-2 text-sm text-slate-600 dark:text-slate-400">
-              O chat só abre quando a política de IA individual autorizar (adesão, chave e perfil no
-              servidor). Cadastrar a chave não libera o chat automaticamente sem essa autorização.
-            </p>
             <StudentAiPolicyPrompt
               code={policyBlockCode}
               message={policyBlockMessage}
               featureLabel="Coach de treino"
+              variant="coachModal"
+              onDismiss={onClose}
             />
             <div className="px-6 pb-2 pt-2 flex justify-end gap-2">
               <button

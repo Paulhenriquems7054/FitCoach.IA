@@ -34,19 +34,18 @@ type ActionBody = {
 
 const DEFAULT_MODEL = 'gemini-1.5-flash';
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...getCorsHeaders(), 'Content-Type': 'application/json' },
-  });
-}
-
-function accessDenied(body: { allowed: false; code?: string }): Response {
-  const code = studentAiAccessPublicCode(body.code);
-  return json({ error: code, code }, studentAiAccessHttpStatus(body.code));
-}
-
 serve(async (req) => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
+    });
+
+  const accessDenied = (body: { allowed: false; code?: string }) => {
+    const code = studentAiAccessPublicCode(body.code);
+    return json({ error: code, code }, studentAiAccessHttpStatus(body.code));
+  };
+
   const opt = handleOptions(req);
   if (opt) return opt;
 
@@ -98,11 +97,22 @@ serve(async (req) => {
       try {
         const rate = await consumeAiProxyRateLimit(supabase, user.id, rateOp);
         if (!rate.allowed) {
+          const rateCode = rate.code ?? 'rate_limit_exceeded';
+          if (rateCode === 'operation_not_allowed') {
+            return json(
+              {
+                error: rateCode,
+                code: 'AI_AUTHORIZATION_UNAVAILABLE',
+                detail: 'apply_migration_051',
+              },
+              503,
+            );
+          }
           return json(
             {
-              error: rate.code ?? 'rate_limit_exceeded',
+              error: rateCode,
               code: 'AI_RATE_LIMIT',
-              retry_after_seconds: rate.retry_after_seconds ?? 60,
+              retry_after_seconds: rate.retry_after_seconds ?? (rateCode === 'concurrent_limit_exceeded' ? 30 : 60),
             },
             429,
           );
@@ -141,8 +151,11 @@ serve(async (req) => {
       return json({ error: e.message, code: 'UNAUTHENTICATED' }, e.status);
     }
     const msg = e instanceof Error ? sanitizeErrorMessage(e.message) : 'internal_error';
-    const code =
-      msg.includes('AI_CREDENTIALS_ENCRYPTION_KEY') ? 'encryption_not_configured' : msg;
-    return json({ error: code }, 500);
+    let code = msg;
+    if (msg.includes('AI_CREDENTIALS_ENCRYPTION_KEY')) code = 'encryption_not_configured';
+    if (msg.includes('Supabase configuration') || msg.includes('SUPABASE_SECRET_KEYS')) {
+      code = 'supabase_keys_not_configured';
+    }
+    return json({ error: code, code }, 500);
   }
 });

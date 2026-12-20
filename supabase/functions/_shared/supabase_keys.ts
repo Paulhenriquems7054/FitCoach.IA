@@ -32,42 +32,40 @@ export function getSupabaseUrl(): string {
   return url;
 }
 
-export function resolvePublishableKey(keyName = DEFAULT_KEY_NAME): string {
-  const modernRaw = getEnv(PUBLISHABLE_JSON_ENV);
+function resolveKeyFromModernOrLegacy(
+  jsonEnv: string,
+  legacyEnv: string,
+  keyName: string,
+): string {
+  const modernRaw = getEnv(jsonEnv);
   if (modernRaw?.trim()) {
-    const map = parseNamedKeysJson(modernRaw, PUBLISHABLE_JSON_ENV);
-    return pickNamedKey(map, keyName, PUBLISHABLE_JSON_ENV);
+    try {
+      const map = parseNamedKeysJson(modernRaw, jsonEnv);
+      if (map[keyName]) {
+        return pickNamedKey(map, keyName, jsonEnv);
+      }
+      const first = Object.values(map)[0];
+      if (first) return first;
+    } catch {
+      // Hosted pode injetar JSON inválido temporariamente — cair para legacy abaixo.
+    }
+  }
+  const legacy = getEnv(legacyEnv)?.trim();
+  if (legacy) {
+    return legacy;
   }
   if (isLegacySupabaseApiKeysEnabled(getEnv)) {
-    const legacy = getEnv(LEGACY_ANON_ENV)?.trim();
-    if (legacy) {
-      return legacy;
-    }
-    throw new SupabaseKeysConfigError(
-      `${LEGACY_ANON_ENV} is not set (legacy fallback enabled)`,
-    );
+    throw new SupabaseKeysConfigError(`${legacyEnv} is not set (legacy fallback enabled)`);
   }
   throw new SupabaseKeysConfigError(
-    `${PUBLISHABLE_JSON_ENV} is not set; set modern keys or enable ${ALLOW_LEGACY_SUPABASE_API_KEYS_ENV}=true temporarily`,
+    `${jsonEnv} or ${legacyEnv} must be set on Edge (add ${ALLOW_LEGACY_SUPABASE_API_KEYS_ENV}=true only if needed)`,
   );
 }
 
+export function resolvePublishableKey(keyName = DEFAULT_KEY_NAME): string {
+  return resolveKeyFromModernOrLegacy(PUBLISHABLE_JSON_ENV, LEGACY_ANON_ENV, keyName);
+}
+
 export function resolveSecretKey(keyName = DEFAULT_KEY_NAME): string {
-  const modernRaw = getEnv(SECRET_JSON_ENV);
-  if (modernRaw?.trim()) {
-    const map = parseNamedKeysJson(modernRaw, SECRET_JSON_ENV);
-    return pickNamedKey(map, keyName, SECRET_JSON_ENV);
-  }
-  if (isLegacySupabaseApiKeysEnabled(getEnv)) {
-    const legacy = getEnv(LEGACY_SERVICE_ENV)?.trim();
-    if (legacy) {
-      return legacy;
-    }
-    throw new SupabaseKeysConfigError(
-      `${LEGACY_SERVICE_ENV} is not set (legacy fallback enabled)`,
-    );
-  }
-  throw new SupabaseKeysConfigError(
-    `${SECRET_JSON_ENV} is not set; set modern keys or enable ${ALLOW_LEGACY_SUPABASE_API_KEYS_ENV}=true temporarily`,
-  );
+  return resolveKeyFromModernOrLegacy(SECRET_JSON_ENV, LEGACY_SERVICE_ENV, keyName);
 }

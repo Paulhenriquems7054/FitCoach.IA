@@ -59,6 +59,9 @@
 | 50 | `057_master_finance_access_hardening.sql` | **MASTER-03.1** — confirmar/anular PIX, 037 endurecida, `redeem`/`release` reforçados; **substitui corpo legado da 037** — **após 056** |
 | 51 | `058_master_operational_access_consolidation.sql` | **MASTER-03.3** — RPC `check_company_operational_access`, provision `pending_payment` → `inactive`; **após 057** |
 | 52 | `059_check_company_operational_access_hardening.sql` | **MASTER-03.5** — auth tenant + retorno mínimo na RPC check; **após 058** |
+| 53 | `060_ia_byok_profile_gate_align_student_ai_profile.sql` | **IA-BYOK** — alinha `_student_ai_individual_profile_gate` com `studentAiProfile.ts` (B2C, licença/link ativo); backfill `tenant_role`/`gym_role` aluno; **após 051** |
+| 54 | `061_ia_byok_profile_gate_b2c_and_self_sync.sql` | **IA-BYOK** — gate com `role` NULL, `academias_id`, `company_memberships`; RPC `prepare_student_ai_byok_profile`; **após 060** (ou 051 se 060 já substituído) |
+| 55 | `062_ia_byok_upsert_rate_relax.sql` | **IA-BYOK** — `byok_upsert` 12/min e `byok_validate` 20/min; **após 051** |
 
 ### Pacote Painel Master (financeiro + acesso) — ordem obrigatória
 

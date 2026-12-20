@@ -7,6 +7,15 @@ export type ActiveCredential = {
   id: string;
 };
 
+/** PostgREST/Supabase JSON espera bytea como string hex com prefixo \\x. */
+function encodeByteaForPostgrest(bytes: Uint8Array): string {
+  let hex = '';
+  for (const b of bytes) {
+    hex += b.toString(16).padStart(2, '0');
+  }
+  return `\\x${hex}`;
+}
+
 function bytesFromDb(value: unknown): Uint8Array {
   if (value instanceof Uint8Array) return value;
   if (typeof value === 'string') {
@@ -84,8 +93,8 @@ export async function upsertUserCredential(
     const { error } = await supabase
       .from('user_ai_credentials')
       .update({
-        key_ciphertext: ciphertext,
-        key_iv: iv,
+        key_ciphertext: encodeByteaForPostgrest(ciphertext),
+        key_iv: encodeByteaForPostgrest(iv),
         encryption_key_version: keyVersion,
         default_model: defaultModel,
         credential_hint: hint,
@@ -93,22 +102,40 @@ export async function upsertUserCredential(
         updated_at: now,
       })
       .eq('id', existing.id);
-    if (error) throw new Error('credential_update_failed');
+    if (error) {
+      console.error(
+        JSON.stringify({
+          event: 'credential_update_failed',
+          message: error.message,
+          code: error.code,
+        }),
+      );
+      throw new Error('credential_update_failed');
+    }
     return;
   }
 
   const { error } = await supabase.from('user_ai_credentials').insert({
     user_id: userId,
     provider: 'google_gemini',
-    key_ciphertext: ciphertext,
-    key_iv: iv,
+    key_ciphertext: encodeByteaForPostgrest(ciphertext),
+    key_iv: encodeByteaForPostgrest(iv),
     encryption_key_version: keyVersion,
     default_model: defaultModel,
     credential_hint: hint,
     last_validated_at: validatedAt,
     updated_at: now,
   });
-  if (error) throw new Error('credential_insert_failed');
+  if (error) {
+    console.error(
+      JSON.stringify({
+        event: 'credential_insert_failed',
+        message: error.message,
+        code: error.code,
+      }),
+    );
+    throw new Error('credential_insert_failed');
+  }
 }
 
 export async function revokeUserCredential(supabase: SupabaseClient, userId: string): Promise<boolean> {

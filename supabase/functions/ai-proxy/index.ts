@@ -42,32 +42,31 @@ type ProxyBody = {
 
 const DEFAULT_TEXT_MODEL = 'gemini-1.5-flash';
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...getCorsHeaders(), 'Content-Type': 'application/json' },
-  });
-}
-
-function rateLimitResponse(
-  code: string,
-  retryAfter?: number,
-): Response {
-  const headers: Record<string, string> = { ...getCorsHeaders(), 'Content-Type': 'application/json' };
-  if (retryAfter != null) {
-    headers['Retry-After'] = String(retryAfter);
-  }
-  return new Response(
-    JSON.stringify({
-      error: code,
-      code: code === 'concurrent_limit_exceeded' ? 'AI_CONCURRENT_LIMIT' : 'AI_RATE_LIMIT',
-      retry_after_seconds: retryAfter ?? 60,
-    }),
-    { status: 429, headers },
-  );
-}
-
 serve(async (req) => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
+    });
+
+  const rateLimitResponse = (code: string, retryAfter?: number) => {
+    const headers: Record<string, string> = {
+      ...getCorsHeaders(req),
+      'Content-Type': 'application/json',
+    };
+    if (retryAfter != null) {
+      headers['Retry-After'] = String(retryAfter);
+    }
+    return new Response(
+      JSON.stringify({
+        error: code,
+        code: code === 'concurrent_limit_exceeded' ? 'AI_CONCURRENT_LIMIT' : 'AI_RATE_LIMIT',
+        retry_after_seconds: retryAfter ?? 60,
+      }),
+      { status: 429, headers },
+    );
+  };
+
   const opt = handleOptions(req);
   if (opt) return opt;
 

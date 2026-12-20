@@ -12,8 +12,8 @@ export const AI_PROXY_RATE_LIMITS_PER_MINUTE: Record<string, number> = {
   tts: 10,
   moderate: 40,
   video: 3,
-  byok_upsert: 5,
-  byok_validate: 15,
+  byok_upsert: 12,
+  byok_validate: 20,
   __global__: 120,
 };
 

@@ -30,38 +30,12 @@ import {
 import { fetchPendingCompanyAdminClaimHint } from '../services/claimAcademyService';
 import { SUPABASE_PASSWORD_RECOVERY_SESSION_KEY } from '../utils/supabaseAuthCallback';
 
-const PENDING_ACADEMY_JOIN_CODE_KEY = 'fitcoach.pending_academy_join_code';
-
-function setPendingAcademyJoinCode(code: string): void {
-    const normalized = code.trim().toUpperCase();
-    sessionStorage.setItem(PENDING_ACADEMY_JOIN_CODE_KEY, normalized);
-    try {
-        localStorage.setItem(PENDING_ACADEMY_JOIN_CODE_KEY, normalized);
-    } catch {
-        /* quota / private mode */
-    }
-}
-
-function getPendingAcademyJoinCode(): string | null {
-    const fromSession = sessionStorage.getItem(PENDING_ACADEMY_JOIN_CODE_KEY);
-    if (fromSession?.trim()) return fromSession.trim().toUpperCase();
-    try {
-        const fromLocal = localStorage.getItem(PENDING_ACADEMY_JOIN_CODE_KEY);
-        if (fromLocal?.trim()) return fromLocal.trim().toUpperCase();
-    } catch {
-        /* ignore */
-    }
-    return null;
-}
-
-function clearPendingAcademyJoinCode(): void {
-    sessionStorage.removeItem(PENDING_ACADEMY_JOIN_CODE_KEY);
-    try {
-        localStorage.removeItem(PENDING_ACADEMY_JOIN_CODE_KEY);
-    } catch {
-        /* ignore */
-    }
-}
+import {
+    clearPendingAcademyJoinCode,
+    getPendingAcademyJoinCode,
+    setPendingAcademyJoinCode,
+    shouldForceAcademyJoinAfterLogin,
+} from '../utils/pendingAcademyJoinCode';
 
 const LoginPage: React.FC = () => {
     const { user, setUser } = useUser();
@@ -823,20 +797,20 @@ const LoginPage: React.FC = () => {
                         clearPendingAcademyJoinCode();
                         academyLinkedOnSignup = true;
                     } else {
-                        setPendingAcademyJoinCode(normalizedJoinCode);
+                        setPendingAcademyJoinCode(normalizedJoinCode, sanitizedEmail);
                         logger.warn('Resgate do código no cadastro falhou; pendente para o login', 'LoginPage', {
                             error: redeem.error,
                         });
                     }
                 } else {
-                    setPendingAcademyJoinCode(normalizedJoinCode);
+                    setPendingAcademyJoinCode(normalizedJoinCode, sanitizedEmail);
                 }
             }
 
             // Mensagem de sucesso com instruções claras (sem afirmar plano se apply falhou)
             let successMessage = `Conta criada com sucesso!`;
             if (signupUiContext === 'student_first' && normalizedJoinCode) {
-                const pending = getPendingAcademyJoinCode();
+                const pending = getPendingAcademyJoinCode(sanitizedEmail);
                 if (academyLinkedOnSignup && !pending) {
                     const academyLabel = signupJoinAcademyHint ? ` (${signupJoinAcademyHint})` : '';
                     successMessage += `\n\nAcademia vinculada${academyLabel}.`;
@@ -1467,8 +1441,11 @@ const LoginPage: React.FC = () => {
                 showSuccess(successMsg);
 
                 let joinRedeemFailed = false;
+                let joinRedeemError: string | undefined;
                 if (loginMethod === 'supabase') {
-                    const pendingJoin = getPendingAcademyJoinCode();
+                    const pendingJoin = getPendingAcademyJoinCode(
+                      user.email ?? sanitizedUsername ?? undefined,
+                    );
                     if (pendingJoin) {
                         const redeem = await redeemCompanyJoinCode(pendingJoin);
                         if (redeem.ok) {
@@ -1488,6 +1465,7 @@ const LoginPage: React.FC = () => {
                                 logger.warn('Perfil após resgate do código', 'LoginPage', refreshErr);
                             }
                         } else {
+                            joinRedeemError = redeem.error;
                             joinRedeemFailed = true;
                             showError(mapJoinCodeError(redeem.error));
                         }
@@ -1591,10 +1569,21 @@ const LoginPage: React.FC = () => {
                       const shouldShowSurvey =
                         !hasAnsweredSurvey && shouldPromptWelcomeSurvey(user, platformHint);
 
-                      if (joinRedeemFailed) {
-                          redirectPath = '#/academy-join';
-                    } else {
-                          redirectPath = shouldShowSurvey ? '#/welcome-survey' : '#/';
+                      if (
+                        joinRedeemFailed &&
+                        shouldForceAcademyJoinAfterLogin(user, {
+                          accountType,
+                          redeemError: joinRedeemError,
+                          isPlatformSuperAdmin: platformHint.isPlatformSuperAdmin,
+                          isPlatformDeveloper: platformHint.isPlatformDeveloper,
+                        })
+                      ) {
+                        redirectPath = '#/academy-join';
+                      } else {
+                        if (joinRedeemFailed) {
+                          clearPendingAcademyJoinCode();
+                        }
+                        redirectPath = shouldShowSurvey ? '#/welcome-survey' : '#/';
                       }
                     }
                 }

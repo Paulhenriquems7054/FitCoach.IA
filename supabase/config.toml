@@ -2,10 +2,11 @@
 # Ref: https://supabase.com/docs/guides/functions/auth-headers
 
 [functions.ai-proxy]
-verify_jwt = true
+# JWT validado em requireAuthenticatedUser (evita 401 do gateway com signing keys novas).
+verify_jwt = false
 
 [functions.ai-byok-credential]
-verify_jwt = true
+verify_jwt = false
 
 [functions.platform-provision-gym-admin]
 verify_jwt = true

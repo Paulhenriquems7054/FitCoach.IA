@@ -20,6 +20,8 @@ import { isEligibleStudentForIndividualAi } from '../services/studentAiProfile';
 import {
   disableStudentAiIndividualFully,
   fetchStudentAiConsentStatus,
+  fetchStudentAiProfileGateStatus,
+  prepareStudentAiByokProfile,
   optInStudentAiIndividual,
   optOutStudentAiIndividual,
   revokeByokCredentialOnly,
@@ -48,8 +50,13 @@ const AiCredentialsPage: React.FC = () => {
   const [optInIntent, setOptInIntent] = useState(false);
   const [chatEligibilityAllowed, setChatEligibilityAllowed] = useState(false);
   const [chatEligibilityMessage, setChatEligibilityMessage] = useState<string | undefined>();
+  const [serverProfileAllowed, setServerProfileAllowed] = useState<boolean | null>(null);
+  const [serverProfileKnowledge, setServerProfileKnowledge] = useState<StudentAiConsentKnowledge>(
+    'unknown',
+  );
 
   const loadGenerationRef = useRef(0);
+  const loadedUserIdRef = useRef<string | undefined>(undefined);
 
   const platformDev = user?.id ? isPlatformDeveloperAuthorized(user.id) : false;
   const platformSa = user?.id ? isPlatformSuperAdminAuthorized(user.id) : false;
@@ -75,6 +82,8 @@ const AiCredentialsPage: React.FC = () => {
     setOptInIntent(false);
     setChatEligibilityAllowed(false);
     setChatEligibilityMessage(undefined);
+    setServerProfileAllowed(null);
+    setServerProfileKnowledge('unknown');
     setDefaultModel('gemini-1.5-flash');
   }, []);
 
@@ -83,12 +92,15 @@ const AiCredentialsPage: React.FC = () => {
     setLoading(true);
     try {
       purgeLegacyApiKeysFromLocalStorage();
-      const [s, consent] = await Promise.all([
+      const [s, consent, profileGate] = await Promise.all([
         fetchByokCredentialStatus(),
         fetchStudentAiConsentStatus(),
+        fetchStudentAiProfileGateStatus(),
       ]);
       if (loadGenerationRef.current !== generation || user?.id !== expectedUserId) return;
       setStatus(s);
+      setServerProfileAllowed(profileGate.allowed);
+      setServerProfileKnowledge(profileGate.knowledge);
       setConsentKnowledge(consent.knowledge);
       if (consent.knowledge === 'known') {
         setConsentOptedIn(Boolean(consent.opted_in));
@@ -108,11 +120,16 @@ const AiCredentialsPage: React.FC = () => {
     const userId = user?.id;
     if (!userId) {
       loadGenerationRef.current += 1;
+      loadedUserIdRef.current = undefined;
       resetTransientStateForUserChange();
       setLoading(false);
       return;
     }
-    resetTransientStateForUserChange();
+    const userChanged = loadedUserIdRef.current !== userId;
+    if (userChanged) {
+      loadedUserIdRef.current = userId;
+      resetTransientStateForUserChange();
+    }
     void loadStatus(userId);
   }, [user?.id, loadStatus, resetTransientStateForUserChange]);
 
@@ -135,11 +152,45 @@ const AiCredentialsPage: React.FC = () => {
     }
     setSaving(true);
     try {
-      const result = await optInStudentAiIndividual(STUDENT_AI_INDIVIDUAL_TERMS_VERSION);
-      if (!result.success) {
-        showError('Não foi possível registrar sua adesão. Tente novamente.');
+      const prepared = await prepareStudentAiByokProfile();
+      if (!prepared.allowed) {
+        const isPlatform =
+          platformDev || platformSa || user?.role === 'developer';
+        if (isPlatform) {
+          showError(
+            'Contas de desenvolvedor ou administrador da plataforma não usam a IA BYOK de aluno. Use uma conta de aluno ou B2C para testar.',
+          );
+        } else if (prepared.code === 'ACCOUNT_ACCESS_BLOCKED') {
+          showError('Sua conta está com acesso bloqueado. A IA opcional não está disponível.');
+        } else if (prepared.knowledge === 'unknown') {
+          showError(
+            'Não foi possível validar seu perfil no servidor. Verifique se as migrations 050–051 e 061 estão aplicadas no Supabase.',
+          );
+        } else {
+          showError(
+            'O servidor ainda não reconhece seu perfil de aluno. Aplique a migration 061 no Supabase (após 050/051), use o código de vínculo da academia ou entre com uma conta B2C sem papel de staff.',
+          );
+        }
+        setServerProfileAllowed(false);
+        setServerProfileKnowledge(prepared.knowledge);
         return;
       }
+      setServerProfileAllowed(true);
+      setServerProfileKnowledge('known');
+
+      const result = await optInStudentAiIndividual(STUDENT_AI_INDIVIDUAL_TERMS_VERSION);
+      if (!result.success) {
+        if (result.code === 'STUDENT_PROFILE_REQUIRED') {
+          showError(
+            'O servidor recusou a adesão após sincronizar o perfil. Aplique a migration 061 no Supabase ou confirme seu vínculo com a academia.',
+          );
+        } else {
+          showError('Não foi possível registrar sua adesão. Tente novamente.');
+        }
+        return;
+      }
+      setServerProfileAllowed(true);
+      setServerProfileKnowledge('known');
       setConsentKnowledge('known');
       setConsentOptedIn(true);
       setConsentTermsVersion(STUDENT_AI_INDIVIDUAL_TERMS_VERSION);
@@ -191,7 +242,7 @@ const AiCredentialsPage: React.FC = () => {
       showSuccess('Chave salva com segurança no servidor. Faça o teste de conexão na etapa 3.');
       if (user?.id) await refreshChatEligibility(user.id);
     } catch (e) {
-      if (e instanceof ByokError && e.code === BYOK_INVALID_KEY) {
+      if (e instanceof ByokError) {
         showError(e.message);
       } else {
         showError(
@@ -329,6 +380,9 @@ const AiCredentialsPage: React.FC = () => {
     );
   }
 
+  const serverBlocksConsent =
+    serverProfileKnowledge === 'known' && serverProfileAllowed === false;
+
   return (
     <div className="space-y-4">
       <div className="max-w-2xl mx-auto flex justify-end">
@@ -336,6 +390,25 @@ const AiCredentialsPage: React.FC = () => {
           Voltar às configurações
         </Button>
       </div>
+      {serverBlocksConsent && (
+        <div className="max-w-2xl mx-auto">
+          <Alert type="error" title="Perfil não confirmado no servidor">
+            O app mostra Minha IA, mas o banco ainda pode recusar a adesão até o perfil de aluno estar
+            sincronizado. Peça à academia para confirmar seu vínculo ou aplique no Supabase a migration{' '}
+            <code>061_ia_byok_profile_gate_b2c_and_self_sync.sql</code> (após 050, 051 e ideally 060). Marque
+            a caixa de termos e use <strong>Confirmar adesão</strong> — isso é independente de colar a
+            chave.
+            <Button
+              type="button"
+              variant="secondary"
+              className="mt-2"
+              onClick={() => user?.id && void loadStatus(user.id)}
+            >
+              Verificar novamente
+            </Button>
+          </Alert>
+        </div>
+      )}
       <CoachByokActivationWizard
         loading={loading}
         saving={saving}
@@ -359,6 +432,7 @@ const AiCredentialsPage: React.FC = () => {
         onRevoke={handleRevoke}
         onRetryCredentialRevoke={handleRetryCredentialRevoke}
         onRefresh={() => user?.id && void loadStatus(user.id)}
+        profileGateBlocked={serverBlocksConsent}
       />
     </div>
   );

@@ -14,6 +14,12 @@ import {
   previewCompanyJoinCode,
   redeemCompanyJoinCode,
 } from '../services/joinCodeService';
+import { getAccountType } from '../utils/accountType';
+import {
+  clearPendingAcademyJoinCode,
+  getPendingAcademyJoinCode,
+} from '../utils/pendingAcademyJoinCode';
+import { getSupabaseClient } from '../services/supabaseService';
 
 const AcademyJoinPage: React.FC = () => {
   const { user } = useUser();
@@ -25,12 +31,61 @@ const AcademyJoinPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
+  const userEmail = user?.email ?? user?.username ?? undefined;
+
   useEffect(() => {
-    const pending = sessionStorage.getItem('fitcoach.pending_academy_join_code');
-    if (pending?.trim()) {
-      setCode(pending.trim().toUpperCase());
+    const pending = getPendingAcademyJoinCode(userEmail);
+    if (pending) {
+      setCode(pending);
     }
-  }, []);
+  }, [userEmail]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+
+    let cancelled = false;
+    (async () => {
+      const accountType = getAccountType(user);
+      let isPlatformSuperAdmin = false;
+      let isPlatformDeveloper = false;
+      try {
+        const supabase = getSupabaseClient();
+        const { data: ctx } = await supabase.rpc('get_platform_authorization_context');
+        if (ctx && typeof ctx === 'object' && (ctx as { ok?: boolean }).ok) {
+          isPlatformSuperAdmin = Boolean(
+            (ctx as { is_platform_super_admin?: boolean }).is_platform_super_admin,
+          );
+          isPlatformDeveloper = Boolean(
+            (ctx as { is_platform_developer?: boolean }).is_platform_developer,
+          );
+        }
+      } catch {
+        /* sem RPC — só heurística de perfil */
+      }
+
+      const staffProfile =
+        isPlatformSuperAdmin ||
+        isPlatformDeveloper ||
+        user.gymRole === 'admin' ||
+        user.gymRole === 'trainer' ||
+        user.gymRole === 'receptionist' ||
+        user.tenantRole === 'admin_academy';
+
+      if (!cancelled && staffProfile) {
+        clearPendingAcademyJoinCode();
+        window.location.hash = '#/home';
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, userEmail]);
+
+  const skipAcademyJoin = () => {
+    clearPendingAcademyJoinCode();
+    window.location.hash = '#/home';
+  };
 
   if (!user?.id) {
     return (
@@ -76,6 +131,7 @@ const AcademyJoinPage: React.FC = () => {
     try {
       const result = await redeemCompanyJoinCode(code);
       if (result.ok) {
+        clearPendingAcademyJoinCode();
         await refreshLinks();
         if (result.companyId) {
           setActiveCompanyId(result.companyId);
@@ -119,9 +175,14 @@ const AcademyJoinPage: React.FC = () => {
               onChange={(e) => setCode(e.target.value.toUpperCase())}
               autoComplete="off"
             />
-            <Button variant="primary" disabled={loading || !code.trim()} onClick={handlePreview}>
-              Validar código
-            </Button>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Button variant="primary" disabled={loading || !code.trim()} onClick={handlePreview}>
+                Validar código
+              </Button>
+              <Button variant="secondary" type="button" onClick={skipAcademyJoin}>
+                Continuar sem academia
+              </Button>
+            </div>
           </>
         )}
 

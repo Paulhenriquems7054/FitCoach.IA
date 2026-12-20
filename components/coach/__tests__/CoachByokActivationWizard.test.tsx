@@ -2,7 +2,7 @@
  * Testes de UI — wizard BYOK (hardening Prompt 3).
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
@@ -61,6 +61,44 @@ describe('CoachByokActivationWizard — hardening', () => {
   beforeEach(() => {
     mockTestConnection.mockReset();
     window.location.hash = '#/minha-ia';
+  });
+
+  it('habilita campo da chave na etapa 2 sem adesão confirmada no servidor', () => {
+    const Harness = () => {
+      const [optInIntent, setOptInIntent] = useState(false);
+      return (
+        <CoachByokActivationWizard
+          loading={false}
+          saving={false}
+          status={{ configured: false }}
+          consentKnowledge="known"
+          consentOptedIn={false}
+          consentTermsVersion={null}
+          optInIntent={optInIntent}
+          setOptInIntent={setOptInIntent}
+          apiKeyInput=""
+          setApiKeyInput={jest.fn()}
+          defaultModel="gemini-1.5-flash"
+          setDefaultModel={jest.fn()}
+          chatEligibilityAllowed={false}
+          ownerUserId="user-a"
+          onConfirmConsent={jest.fn()}
+          onSaveKey={jest.fn()}
+          onCancelKeyEntry={jest.fn()}
+          onDisableAiOnly={jest.fn()}
+          onRevoke={jest.fn()}
+          onRetryCredentialRevoke={jest.fn()}
+          onRefresh={jest.fn()}
+        />
+      );
+    };
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: /já tenho minha chave/i }));
+    expect(screen.getByPlaceholderText(/cole sua chave aqui/i)).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: /salvar chave/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /confirmar adesão/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByRole('button', { name: /confirmar adesão/i })).not.toBeDisabled();
   });
 
   it('substituição de credencial invalida teste exibido no resumo', async () => {

@@ -1,6 +1,7 @@
 export const BYOK_NOT_CONFIGURED = 'BYOK_NOT_CONFIGURED';
 export const BYOK_LIVE_PENDING = 'BYOK_LIVE_PENDING';
 export const BYOK_INVALID_KEY = 'BYOK_INVALID_KEY';
+export const BYOK_EDGE_UNAVAILABLE = 'BYOK_EDGE_UNAVAILABLE';
 export const AI_RATE_LIMIT = 'AI_RATE_LIMIT';
 
 export class ByokError extends Error {
