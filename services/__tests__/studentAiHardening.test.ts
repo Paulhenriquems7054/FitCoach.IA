@@ -48,6 +48,10 @@ describe('byokKeyStructural', () => {
     const normalized = normalizeGeminiApiKeyInput(raw);
     expect(validateGeminiApiKeyStructural(normalized).valid).toBe(true);
   });
+  it('extrai AIza de texto com rótulo', () => {
+    const key = 'AIzaSyD' + 'b'.repeat(30);
+    expect(validateGeminiApiKeyStructural(`API Key: ${key}`).valid).toBe(true);
+  });
 });
 
 describe('mapBackendAccessCodeToPolicyError', () => {

@@ -5,7 +5,11 @@
 import { getSupabaseClient } from './supabaseService';
 import { logger } from '../utils/logger';
 import { BYOK_EDGE_UNAVAILABLE, BYOK_INVALID_KEY, AI_RATE_LIMIT, ByokError } from './byokErrors';
-import { normalizeGeminiApiKeyInput, validateGeminiApiKeyStructural } from './byokKeyStructural';
+import {
+  describeGeminiKeyFormatIssue,
+  normalizeGeminiApiKeyInput,
+  validateGeminiApiKeyStructural,
+} from './byokKeyStructural';
 
 type InvokePayload = Record<string, unknown>;
 
@@ -227,10 +231,7 @@ export async function validateAndSaveByokCredential(
   const normalizedKey = normalizeGeminiApiKeyInput(apiKey);
   const structural = validateGeminiApiKeyStructural(normalizedKey);
   if (!structural.valid) {
-    throw new ByokError(
-      BYOK_INVALID_KEY,
-      'Formato de chave inválido. Cole a chave do AI Studio (AIza…) sem espaços, quebras de linha ou aspas.',
-    );
+    throw new ByokError(BYOK_INVALID_KEY, describeGeminiKeyFormatIssue(apiKey));
   }
 
   const supabase = getSupabaseClient();

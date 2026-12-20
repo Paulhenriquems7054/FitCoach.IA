@@ -236,7 +236,7 @@ const AiCredentialsPage: React.FC = () => {
     }
     setSaving(true);
     try {
-      const next = await validateAndSaveByokCredential(apiKeyInput.trim(), defaultModel);
+      const next = await validateAndSaveByokCredential(apiKeyInput, defaultModel);
       setStatus(next);
       setApiKeyInput('');
       showSuccess('Chave salva com segurança no servidor. Faça o teste de conexão na etapa 3.');
