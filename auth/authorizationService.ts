@@ -32,6 +32,7 @@ import {
   setStoredActiveHat,
 } from './userContextService';
 import { AUTHORIZATION_RPC_TIMEOUT_MS } from './authorizationConstants';
+import { isHatContextSwitcherEnabled } from './hatSwitcherConfig';
 
 function isTimeoutError(e: unknown): boolean {
   return e instanceof Error && e.message === 'AUTHORIZATION_TIMEOUT';
@@ -243,11 +244,13 @@ export async function refreshAuthorizationSnapshot(
     });
 
     const defaultHat = pickDefaultHat(availableHats);
-    let { activeHat, hatInvalid } = resolveActiveHatFromPreference(
-      supabaseUserId,
-      availableHats,
-      defaultHat,
-    );
+    let { activeHat, hatInvalid } = isHatContextSwitcherEnabled()
+      ? resolveActiveHatFromPreference(
+          supabaseUserId,
+          availableHats,
+          defaultHat,
+        )
+      : { activeHat: defaultHat, hatInvalid: false };
 
     if (
       hatInvalid &&

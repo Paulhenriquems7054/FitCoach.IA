@@ -7,6 +7,61 @@ import { logger } from '../utils/logger';
 import type { User } from '../types';
 import { Goal } from '../types';
 
+function mapRpcStudentRows(profiles: Array<Record<string, unknown>>): User[] {
+  return profiles.map((p) => ({
+    id: p.id as string,
+    nome: (p.nome as string) || (p.username as string) || '',
+    username: (p.username as string) || '',
+    idade: 0,
+    genero: 'Masculino',
+    peso: 0,
+    altura: 0,
+    objetivo: Goal.PERDER_PESO,
+    points: 0,
+    disciplineScore: 0,
+    completedChallengeIds: [],
+    isAnonymized: false,
+    weightHistory: [],
+    role: 'user',
+    subscription: 'free',
+    gymId: (p.gym_id as string) || undefined,
+    gymRole: (p.gym_role as string) || 'student',
+    academyId: (p.academy_id as string) || undefined,
+  }));
+}
+
+async function listCompanyStudentsViaRpc(companyId: string): Promise<User[] | null> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('list_company_students_for_staff', {
+    p_company_id: companyId,
+  });
+  if (error) {
+    const code = error.code ?? '';
+    const msg = (error.message ?? '').toLowerCase();
+    if (
+      code === 'PGRST202' ||
+      code === '42883' ||
+      msg.includes('could not find the function') ||
+      msg.includes('not found')
+    ) {
+      return null;
+    }
+    logger.warn('listCompanyStudents RPC', 'companyStudentService', error);
+    return null;
+  }
+  if (!data?.ok) {
+    if (data?.error === 'forbidden') {
+      logger.warn(
+        `listCompanyStudents RPC: sem permissão em ${companyId}`,
+        'companyStudentService',
+      );
+    }
+    return [];
+  }
+  const rows = (data.students as Array<Record<string, unknown>>) || [];
+  return mapRpcStudentRows(rows);
+}
+
 export async function listCompanyStudents(
   companyId: string,
 ): Promise<User[]> {
@@ -34,6 +89,11 @@ export async function listCompanyStudents(
         );
         return [];
       }
+    }
+
+    const viaRpc = await listCompanyStudentsViaRpc(companyId);
+    if (viaRpc !== null) {
+      return viaRpc;
     }
 
     const supabase = getSupabaseClient();
@@ -69,26 +129,7 @@ export async function listCompanyStudents(
       return [];
     }
 
-    return profiles.map((p) => ({
-      id: p.id as string,
-      nome: (p.nome as string) || (p.username as string) || '',
-      username: (p.username as string) || '',
-      idade: 0,
-      genero: 'Masculino',
-      peso: 0,
-      altura: 0,
-      objetivo: Goal.PERDER_PESO,
-      points: 0,
-      disciplineScore: 0,
-      completedChallengeIds: [],
-      isAnonymized: false,
-      weightHistory: [],
-      role: 'user',
-      subscription: 'free',
-      gymId: (p.gym_id as string) || undefined,
-      gymRole: (p.gym_role as string) || 'student',
-      academyId: (p.academy_id as string) || undefined,
-    }));
+    return mapRpcStudentRows(profiles as Array<Record<string, unknown>>);
   } catch (e) {
     logger.error('listCompanyStudents', 'companyStudentService', e);
     return [];

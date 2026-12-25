@@ -43,9 +43,9 @@ describe('deriveSidebarNav — matriz por perfil', () => {
     const menu = ids(
       snap('student_b2c', { canAccessStudentArea: true, isStudentB2c: true }),
     );
-    expect(menu).toContain('student-ai');
+    expect(menu).not.toContain('student-ai');
     expect(menu).toContain('wellness');
-    expect(menu).toContain('billing');
+    expect(menu).not.toContain('billing');
     expect(menu).not.toContain('gym-admin');
     expect(menu).not.toContain('admin-dashboard');
     expect(menu).not.toContain('platform-master');
@@ -60,7 +60,7 @@ describe('deriveSidebarNav — matriz por perfil', () => {
         isStudentAcademy: true,
       }),
     );
-    expect(menu).toContain('student-ai');
+    expect(menu).not.toContain('student-ai');
     expect(menu).toContain('wellness');
     expect(menu).toContain('perfil');
     expect(menu).not.toContain('billing');
@@ -70,7 +70,7 @@ describe('deriveSidebarNav — matriz por perfil', () => {
     expect(menu).not.toContain('settings');
   });
 
-  it('admin academia: gym + staff, sem painel master', () => {
+  it('admin academia: gestão academia, sem menu aluno B2C nem plataforma', () => {
     const menu = ids(
       snap(
         'gym_admin',
@@ -83,11 +83,21 @@ describe('deriveSidebarNav — matriz por perfil', () => {
         { gymRole: 'admin' },
       ),
     );
+    expect(menu).toContain('home');
     expect(menu).toContain('gym-admin');
     expect(menu).toContain('students');
     expect(menu).toContain('permissions');
+    expect(menu).toContain('trainer');
+    expect(menu).toContain('settings');
     expect(menu).not.toContain('platform-master');
     expect(menu).not.toContain('admin-dashboard');
+    expect(menu).not.toContain('wellness');
+    expect(menu).not.toContain('library');
+    expect(menu).not.toContain('challenges');
+    expect(menu).not.toContain('billing');
+    expect(menu).not.toContain('student-ai');
+    expect(menu).not.toContain('treinos');
+    expect(menu).not.toContain('analysis');
   });
 
   it('professor: treino e alunos, sem gym-admin', () => {

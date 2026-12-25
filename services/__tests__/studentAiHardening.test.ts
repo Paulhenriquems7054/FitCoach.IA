@@ -52,6 +52,10 @@ describe('byokKeyStructural', () => {
     const key = 'AIzaSyD' + 'b'.repeat(30);
     expect(validateGeminiApiKeyStructural(`API Key: ${key}`).valid).toBe(true);
   });
+  it('aceita chave auth AQ. do AI Studio (2026+)', () => {
+    const key = 'AQ.' + 'AbCdEfGhIj'.repeat(4);
+    expect(validateGeminiApiKeyStructural(key).valid).toBe(true);
+  });
 });
 
 describe('mapBackendAccessCodeToPolicyError', () => {

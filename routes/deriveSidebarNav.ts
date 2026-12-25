@@ -68,5 +68,12 @@ export function deriveSidebarNav(
     return visible;
   }
 
-  return filterSidebarNavByActiveHat(visible, snapshot.activeHat);
+  let filtered = filterSidebarNavByActiveHat(visible, snapshot.activeHat);
+
+  // Aluno vinculado à academia: nunca exibir assinatura B2C nem Planos IA (mesmo se activeHat ausente).
+  if (snapshot.normalized.isStudentAcademy) {
+    filtered = filtered.filter((i) => i.id !== 'billing' && i.id !== 'student-ai');
+  }
+
+  return filtered;
 }

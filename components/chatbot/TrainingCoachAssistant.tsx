@@ -10,10 +10,17 @@ import {
   startAssistantAudioSession,
   stopAssistantAudioSession,
   playAssistantAudioChunk,
+  generateSpeechFromText,
   getAssistantCustomPrompt,
   setAssistantCustomPrompt,
 } from '../../services/assistantService';
-import { startLiveAudioSession, stopLiveAudioSession, playAudioChunk, VOICE_OPTIONS } from '../../chatbot/services/geminiService';
+import {
+  stopLiveAudioSession,
+  playAudioChunk,
+  decode,
+  decodeAudioData,
+  VOICE_OPTIONS,
+} from '../../chatbot/services/geminiService';
 import { buildTrainingSystemInstruction } from '../../services/trainingContextService';
 import { useUser } from '../../context/UserContext';
 import { useToast } from '../ui/Toast';
@@ -72,6 +79,7 @@ export const TrainingCoachAssistant: React.FC<TrainingCoachAssistantProps> = ({
   const [voiceInputTranscription, setVoiceInputTranscription] = useState('');
   const [voiceOutputTranscription, setVoiceOutputTranscription] = useState('');
   const [showRechargeModal, setShowRechargeModal] = useState(false);
+  const [isVoiceProcessing, setIsVoiceProcessing] = useState(false);
   
   // Refs
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -83,6 +91,8 @@ export const TrainingCoachAssistant: React.FC<TrainingCoachAssistantProps> = ({
   const analyserRef = useRef<AnalyserNode | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const isMicMutedRef = useRef(!isMicOn);
+  const voiceTranscriptRef = useRef('');
+  const VOICE_TTS_NAME = VOICE_OPTIONS.find((v) => v.value === 'Kore')?.value || 'Kore';
 
   // Inicialização
   useEffect(() => {
@@ -290,110 +300,187 @@ export const TrainingCoachAssistant: React.FC<TrainingCoachAssistantProps> = ({
     showSuccess('Prompt customizado aplicado com sucesso!');
   }, [promptDraft, showSuccess]);
 
-  // Funções para modo voz
-  const handleTimeLimitReached = useCallback(() => {
-    setShowUpsell(true);
-    stopVoiceSession();
-  }, []);
-
-  const startVoiceSession = useCallback(async () => {
-    // Desenvolvedor sempre tem acesso
-    const isDeveloper = isPlatformDeveloperUser(user ?? null);
-    if (isDeveloper) {
-      // Desenvolvedor tem acesso ilimitado, continuar normalmente
-    } else {
-      // Verificar acesso via canAccess
-      const hasAccess = canAccess('voice');
-      
-      // Se não tem acesso, verificar se está em trial como fallback
-      if (!hasAccess) {
-        const isTrial = user?.subscriptionStatus === 'trial' || 
-                       (user?.expiryDate && new Date(user.expiryDate) > new Date()) ||
-                       (user?.trialEndDate && new Date(user.trialEndDate) > new Date());
-        
-        if (!isTrial) {
-          showError('Você não tem acesso a esta funcionalidade.');
-          return;
-        }
-        // Se está em trial, permitir acesso mesmo se canAccess retornou false
-      }
-    }
-
-    setIsConnecting(true);
-    setConnectionStatus('connecting');
-    
-    try {
-      const systemInstruction = await buildTrainingSystemInstruction(user ?? null);
-      
-      await startLiveAudioSession(
-        (chunk) => {
-          if (chunk.trim()) {
-            setVoiceInputTranscription((prev) => prev + chunk);
-          }
-        },
-        (audioBuffer) => {
-          playAudioChunk(audioBuffer);
-        },
-        (transcriptionChunk) => {
-          setVoiceOutputTranscription((prev) => prev + transcriptionChunk);
-        },
-        () => {},
-        () => {
-          setIsConnected(true);
-          setIsConnecting(false);
-          setConnectionStatus('connected');
-          sessionStartTimeRef.current = Date.now();
-        },
-        (error, isApiKeyError) => {
-          setIsConnecting(false);
-          setConnectionStatus('error');
-          showError(error);
-          if (isApiKeyError) {
-            logger.error('Erro de API key', 'TrainingCoachAssistant');
-          }
-        },
-        () => {
-          setIsConnected(false);
-          setConnectionStatus('disconnected');
-        },
-        VOICE_OPTIONS.find(v => v.value === 'Kore')?.value || 'Kore',
-        systemInstruction,
-        (toolName, query) => {
-          logger.debug(`Tool chamado: ${toolName}`, 'TrainingCoachAssistant');
-        },
-        (toolName) => {
-          logger.debug(`Tool concluído: ${toolName}`, 'TrainingCoachAssistant');
-        },
-        false, // useWebSearch
-        false, // useMapsSearch
-        (level) => setVolumeLevel(level),
-        () => isMicMutedRef.current
-      );
-    } catch (error: any) {
-      setIsConnecting(false);
-      setConnectionStatus('error');
-      showError(`Erro ao iniciar conversa: ${error.message || 'Erro desconhecido'}`);
-      logger.error('Erro ao iniciar sessão', 'TrainingCoachAssistant', error);
-    }
-  }, [user, canAccess, showError]);
-
   const stopVoiceSession = useCallback(async () => {
+    stopAssistantAudioSession();
     await stopLiveAudioSession();
     setIsConnected(false);
     setIsConnecting(false);
+    setIsVoiceProcessing(false);
     setConnectionStatus('disconnected');
     setVoiceInputTranscription('');
     setVoiceOutputTranscription('');
+    voiceTranscriptRef.current = '';
     if (timerIntervalRef.current) {
       clearInterval(timerIntervalRef.current);
       timerIntervalRef.current = null;
     }
     setTimeRemaining(15);
+    setVolumeLevel(0);
   }, []);
 
-  const toggleMic = useCallback(() => {
-    setIsMicOn((prev) => !prev);
-  }, []);
+  const beginVoiceListening = useCallback(async () => {
+    await startAssistantAudioSession(
+      (chunk) => {
+        if (isMicMutedRef.current) return;
+        if (chunk) {
+          setVoiceInputTranscription(chunk);
+          voiceTranscriptRef.current = chunk;
+        }
+      },
+      (audioBuffer) => playAssistantAudioChunk(audioBuffer),
+      () => {},
+      () => {},
+      (error) => {
+        setConnectionStatus('error');
+        showError(error);
+      },
+    );
+  }, [showError]);
+
+  const processVoiceQuestion = useCallback(async () => {
+    const text = (voiceTranscriptRef.current || voiceInputTranscription).trim();
+    if (!text || isVoiceProcessing) return;
+
+    setIsVoiceProcessing(true);
+    stopAssistantAudioSession();
+
+    let assistantText = '';
+    setVoiceOutputTranscription('');
+    try {
+      await sendAssistantMessage(
+        text,
+        (chunk) => {
+          assistantText += chunk;
+          setVoiceOutputTranscription(assistantText);
+        },
+        (err) => showError(err),
+      );
+
+      if (assistantText.trim()) {
+        const base64Audio = await generateSpeechFromText(assistantText, VOICE_TTS_NAME);
+        const audioData = decode(base64Audio);
+        const AudioContextClass =
+          window.AudioContext ||
+          (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioContextClass) {
+          throw new Error('Seu navegador não suporta reprodução de áudio.');
+        }
+        const ttsCtx = new AudioContextClass({ sampleRate: 24000 });
+        const audioBuffer = await decodeAudioData(audioData, ttsCtx, 24000, 1);
+        playAudioChunk(audioBuffer);
+      }
+      setVoiceInputTranscription('');
+      voiceTranscriptRef.current = '';
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Erro ao processar pergunta por voz.';
+      showError(msg);
+      logger.error('Erro no turno de voz BYOK', 'TrainingCoachAssistant', error);
+    } finally {
+      setIsVoiceProcessing(false);
+      if (isConnected && isMicOn && !isMicMutedRef.current) {
+        try {
+          await beginVoiceListening();
+        } catch (listenErr) {
+          logger.warn('Não foi possível retomar escuta de voz', 'TrainingCoachAssistant', listenErr);
+        }
+      }
+    }
+  }, [
+    voiceInputTranscription,
+    isVoiceProcessing,
+    isConnected,
+    isMicOn,
+    beginVoiceListening,
+    showError,
+    VOICE_TTS_NAME,
+  ]);
+
+  // Funções para modo voz
+  const handleTimeLimitReached = useCallback(() => {
+    setShowUpsell(true);
+    void stopVoiceSession();
+  }, [stopVoiceSession]);
+
+  const startVoiceSession = useCallback(async () => {
+    const isDeveloper = isPlatformDeveloperUser(user ?? null);
+    if (!isDeveloper) {
+      const hasSubscriptionVoice = canAccess('voiceChat');
+      const hasStudentCoachVoice = chatAllowed;
+
+      if (!hasSubscriptionVoice && !hasStudentCoachVoice) {
+        const isTrial =
+          user?.subscriptionStatus === 'trial' ||
+          (user?.expiryDate && new Date(user.expiryDate) > new Date()) ||
+          (user?.trialEndDate && new Date(user.trialEndDate) > new Date());
+
+        if (!isTrial) {
+          showError('Você não tem acesso a esta funcionalidade.');
+          return;
+        }
+      }
+    }
+
+    setIsConnecting(true);
+    setConnectionStatus('connecting');
+    setVoiceInputTranscription('');
+    setVoiceOutputTranscription('');
+    voiceTranscriptRef.current = '';
+
+    try {
+      const { assertStudentAiPolicyOrThrow } = await import('../../services/invokeAiWithPolicy');
+      const { isStudentAiPolicyError, studentAiPolicyUserMessage } = await import(
+        '../../services/studentAiPolicyErrors'
+      );
+      try {
+        await assertStudentAiPolicyOrThrow();
+      } catch (policyError) {
+        if (isStudentAiPolicyError(policyError)) {
+          showError(studentAiPolicyUserMessage(policyError.code));
+        } else {
+          showError('Não foi possível validar o acesso à IA.');
+        }
+        setIsConnecting(false);
+        setConnectionStatus('error');
+        return;
+      }
+
+      await initializeAssistantSession();
+      const instruction = await buildTrainingSystemInstruction(user ?? null);
+      setAssistantCustomPrompt(instruction);
+
+      await beginVoiceListening();
+
+      setIsConnected(true);
+      setIsConnecting(false);
+      setConnectionStatus('connected');
+      sessionStartTimeRef.current = Date.now();
+      setVolumeLevel(isMicOn ? 40 : 0);
+    } catch (error: unknown) {
+      setIsConnecting(false);
+      setConnectionStatus('error');
+      const msg = error instanceof Error ? error.message : 'Erro desconhecido';
+      showError(`Erro ao iniciar conversa: ${msg}`);
+      logger.error('Erro ao iniciar sessão de voz BYOK', 'TrainingCoachAssistant', error);
+    }
+  }, [user, chatAllowed, canAccess, showError, beginVoiceListening, isMicOn]);
+
+  const toggleMic = useCallback(async () => {
+    const nextMicOn = !isMicOn;
+    setIsMicOn(nextMicOn);
+    isMicMutedRef.current = !nextMicOn;
+    if (!isConnected) return;
+    if (nextMicOn) {
+      setVolumeLevel(40);
+      try {
+        await beginVoiceListening();
+      } catch (error) {
+        logger.warn('Erro ao religar microfone', 'TrainingCoachAssistant', error);
+      }
+    } else {
+      setVolumeLevel(0);
+      stopAssistantAudioSession();
+    }
+  }, [isMicOn, isConnected, beginVoiceListening]);
 
   // Ao mudar de modo, parar sessões ativas
   useEffect(() => {
@@ -403,7 +490,7 @@ export const TrainingCoachAssistant: React.FC<TrainingCoachAssistantProps> = ({
       stopAssistantAudioSession();
       setIsRecording(false);
     }
-  }, [mode]);
+  }, [mode, isConnected, isRecording, stopVoiceSession]);
 
   // Se o modal não estiver aberto, mostrar apenas o botão flutuante (apenas ícone)
   if (!isOpen) {
@@ -597,7 +684,9 @@ export const TrainingCoachAssistant: React.FC<TrainingCoachAssistantProps> = ({
                   </div>
                   <div className="flex-1">
                     <h3 className="text-lg font-bold text-white">Assistente de Voz</h3>
-                    <p className="text-sm text-slate-300">Converse com a IA por voz</p>
+                    <p className="text-sm text-slate-300">
+                      Fale no microfone e toque em &quot;Perguntar ao coach&quot;. A resposta usa sua chave (texto + áudio).
+                    </p>
                   </div>
                 </div>
 
@@ -647,15 +736,20 @@ export const TrainingCoachAssistant: React.FC<TrainingCoachAssistantProps> = ({
                       <p className="text-sm text-slate-800 dark:text-slate-200">{voiceOutputTranscription}</p>
                     </div>
                   )}
-                  {!voiceInputTranscription && !voiceOutputTranscription && isConnected && (
+                  {!voiceInputTranscription && !voiceOutputTranscription && isConnected && !isVoiceProcessing && (
                     <div className="text-center text-slate-500 dark:text-slate-400 py-8">
-                      <p className="text-sm">Fale algo para começar a conversa...</p>
+                      <p className="text-sm">Fale algo e envie com o botão abaixo...</p>
+                    </div>
+                  )}
+                  {isVoiceProcessing && (
+                    <div className="text-center text-slate-400 py-4">
+                      <p className="text-sm animate-pulse">Coach pensando e gerando áudio...</p>
                     </div>
                   )}
                 </div>
 
                 {/* Controles de voz */}
-                <div className="flex items-center justify-center gap-4 pt-4">
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-4">
                   {!isConnected && !isConnecting && (
                     <button
                       onClick={startVoiceSession}
@@ -668,7 +762,15 @@ export const TrainingCoachAssistant: React.FC<TrainingCoachAssistantProps> = ({
                   {isConnected && (
                     <>
                       <button
-                        onClick={toggleMic}
+                        type="button"
+                        onClick={() => void processVoiceQuestion()}
+                        disabled={isVoiceProcessing || !(voiceInputTranscription.trim() || voiceTranscriptRef.current.trim())}
+                        className="px-5 py-2.5 bg-emerald-600 text-white rounded-full font-semibold hover:bg-emerald-500 transition shadow-lg text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        Perguntar ao coach
+                      </button>
+                      <button
+                        onClick={() => void toggleMic()}
                         className={`p-4 rounded-full transition ${
                           isMicOn
                             ? 'bg-red-500 text-white hover:bg-red-600'

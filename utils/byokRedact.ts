@@ -1,5 +1,5 @@
 /** Redação de padrões de chave Gemini em strings (logs, testes). */
-const GEMINI_KEY_PATTERN = /AIza[0-9A-Za-z_-]{10,}/g;
+const GEMINI_KEY_PATTERN = /(?:AIza[0-9A-Za-z_-]{10,}|AQ\.[0-9A-Za-z._-]{10,})/g;
 
 export function redactGeminiSecrets(input: string): string {
   return input.replace(GEMINI_KEY_PATTERN, '[REDACTED_API_KEY]');

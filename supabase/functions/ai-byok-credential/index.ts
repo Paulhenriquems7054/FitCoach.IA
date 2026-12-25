@@ -143,9 +143,18 @@ serve(async (req) => {
       }
 
       if (action === 'validate') {
-        const liveOk = await validateGeminiApiKey(apiKey);
-        if (!liveOk) {
-          return json({ error: 'invalid_api_key', valid: false, code: 'BYOK_INVALID_KEY' }, 400);
+        const live = await validateGeminiApiKey(apiKey);
+        if (!live.valid) {
+          return json(
+            {
+              error: 'invalid_api_key',
+              valid: false,
+              code: 'BYOK_INVALID_KEY',
+              message: live.userMessage,
+              google_reason: live.googleReason ?? null,
+            },
+            400,
+          );
         }
         return json({ valid: true });
       }
@@ -153,23 +162,11 @@ serve(async (req) => {
       const defaultModel =
         (body.defaultModel && body.defaultModel.trim()) || DEFAULT_MODEL;
 
-      const liveOk = await validateGeminiApiKey(apiKey);
-      if (!liveOk) {
-        return json(
-          {
-            error: 'invalid_api_key',
-            code: 'BYOK_INVALID_KEY',
-            detail: 'google_api_rejected',
-          },
-          400,
-        );
-      }
-
       const validatedAt = new Date().toISOString();
       await upsertUserCredential(supabase, user.id, apiKey, defaultModel, validatedAt);
 
       const { data: status } = await supabaseAuth.rpc('get_ai_credential_status');
-      return json({ success: true, status });
+      return json({ success: true, status, byok_edge_version: 2 });
     }
 
     return json({ error: 'unknown_action' }, 400);

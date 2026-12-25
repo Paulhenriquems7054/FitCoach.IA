@@ -53,5 +53,5 @@ export function credentialHint(apiKey: string): string {
 
 /** Evita vazar padrões de chave em mensagens de erro. */
 export function sanitizeErrorMessage(message: string): string {
-  return message.replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED]');
+  return message.replace(/(?:AIza[0-9A-Za-z_-]{10,}|AQ\.[0-9A-Za-z._-]{10,})/g, '[REDACTED]');
 }

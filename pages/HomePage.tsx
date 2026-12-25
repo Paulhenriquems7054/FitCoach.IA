@@ -20,6 +20,12 @@ import { TrialExpiredBanner } from '../components/TrialExpiredBanner';
 import { TesteSemIAExpiradoBanner } from '../components/TesteSemIAExpiradoBanner';
 import { UsageIndicator } from '../hooks/useSpendingTracker';
 import { redirectToSalesPage } from '../constants/salesPage';
+import type { User } from '../types';
+
+/** Dashboard do aluno (academia): sem CTAs B2C nem dica automática do coach. */
+function isAcademyStudentHome(user: User): boolean {
+  return getAccountType(user) === 'USER_GYM' || user.tenantRole === 'student';
+}
 
 const QuickActionCard: React.FC<{ href: string; title: string; description: string; icon: React.ElementType }> = ({ href, title, description, icon: Icon }) => (
     <a href={href} className="block group">
@@ -46,14 +52,15 @@ const HomePage: React.FC = () => {
   const { user } = useUser();
   const { t } = useI18n();
   const accountType = getAccountType(user);
+  const isStudentHome = isAcademyStudentHome(user);
   const [coachTip, setCoachTip] = useState<string>('');
   const [showCheckin, setShowCheckin] = useState(false);
 
   useEffect(() => {
     let mounted = true;
     
-    // Apenas carregar dica de coach para usuários B2C/GYM (não para personal trainers)
-    if (accountType !== 'USER_PERSONAL') {
+    // Dica do coach: B2C individual apenas (aluno de academia não exibe o card)
+    if (accountType !== 'USER_PERSONAL' && !isStudentHome) {
       getAICoachTip(user)
         .then(tip => {
           if (mounted) setCoachTip(tip);
@@ -91,7 +98,7 @@ const HomePage: React.FC = () => {
     return () => {
       mounted = false;
     };
-  }, [user, accountType]);
+  }, [user, accountType, isStudentHome]);
 
   const handleCheckinDismiss = async () => {
     setShowCheckin(false);
@@ -208,7 +215,7 @@ const HomePage: React.FC = () => {
                             </p>
                         </div>
                     </Card>
-                ) : (
+                ) : !isStudentHome ? (
                     <Card>
                         <div className="p-6 space-y-3">
                             <h3 className="font-bold text-slate-900 dark:text-white">
@@ -226,8 +233,9 @@ const HomePage: React.FC = () => {
                             </Button>
                         </div>
                     </Card>
-                )}
+                ) : null}
 
+                {!isStudentHome && (
                 <Card>
                     <div className="p-6">
                         <h3 className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -241,6 +249,7 @@ const HomePage: React.FC = () => {
                         )}
                     </div>
                 </Card>
+                )}
             </div>
         </div>
 

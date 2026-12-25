@@ -22,6 +22,13 @@ import { useAuthorization } from '../context/AuthorizationContext';
 import { useRouter } from '../hooks/useRouter';
 import { Goal } from '../types';
 import { shouldPromptWelcomeSurvey } from '../utils/welcomeSurveyEligibility';
+import {
+  getWelcomeSurveyDataKey,
+  getWelcomeSurveyDoneFlagKey,
+  isWelcomeSurveyCompleted,
+  markWelcomeSurveyCompleted,
+  WELCOME_SURVEY_VERSION,
+} from '../utils/welcomeSurveyStorage';
 
 type QuestionType = 'text' | 'number' | 'choice' | 'choice-multiple' | 'choice-other' | 'time-list';
 
@@ -82,25 +89,8 @@ type AnswerValue =
   | { times: string[] }
   | null;
 
-const SURVEY_VERSION = 'v2'; // Atualizado para v2 com nova estrutura
+const SURVEY_VERSION = WELCOME_SURVEY_VERSION;
 const LEGACY_STORAGE_KEYS = ['nutriIA_enquete', 'enqueteRespondida', 'nutriIA_enquete_v1'];
-// Função para obter a chave de storage específica do usuário E do domínio
-const getStorageKey = (username?: string) => {
-  const userSuffix = username ? `_${username}` : '';
-  // Adicionar sufixo do domínio para evitar conflitos entre localhost e produção
-  const domainSuffix = typeof window !== 'undefined' 
-    ? `_${window.location.hostname.replace(/\./g, '_')}` 
-    : '';
-  return `nutriIA_enquete_${SURVEY_VERSION}${userSuffix}${domainSuffix}`;
-};
-const getStorageFlag = (username?: string) => {
-  const userSuffix = username ? `_${username}` : '';
-  // Adicionar sufixo do domínio para evitar conflitos entre localhost e produção
-  const domainSuffix = typeof window !== 'undefined' 
-    ? `_${window.location.hostname.replace(/\./g, '_')}` 
-    : '';
-  return `nutriIA_enquete_${SURVEY_VERSION}_done${userSuffix}${domainSuffix}`;
-};
 
 // Estrutura completa da enquete conforme especificação
 const questions: Question[] = [
@@ -387,8 +377,14 @@ const WelcomeSurvey: React.FC<WelcomeSurveyProps> = ({ showCompletedMessage = tr
   const isOnWelcomeSurveyPage = normalizedPath === '/welcome-survey';
 
   // Memoizar chaves de storage para evitar recálculos desnecessários
-  const STORAGE_KEY = useMemo(() => getStorageKey(user?.username), [user?.username]);
-  const STORAGE_FLAG = useMemo(() => getStorageFlag(user?.username), [user?.username]);
+  const STORAGE_KEY = useMemo(
+    () => getWelcomeSurveyDataKey(user),
+    [user?.id, user?.username],
+  );
+  const STORAGE_FLAG = useMemo(
+    () => getWelcomeSurveyDoneFlagKey(user),
+    [user?.id, user?.username],
+  );
 
   useEffect(() => {
     setMounted(true);
@@ -431,13 +427,12 @@ const WelcomeSurvey: React.FC<WelcomeSurveyProps> = ({ showCompletedMessage = tr
           // Limpar também flags antigas sem sufixo de domínio (migração)
           const oldFlag = `nutriIA_enquete_${SURVEY_VERSION}_done`;
           if (localStorage.getItem(oldFlag)) {
-            // Se existe flag antiga, migrar para nova chave com domínio
-            const newFlag = getStorageFlag();
+            const newFlag = getWelcomeSurveyDoneFlagKey(user);
             localStorage.setItem(newFlag, localStorage.getItem(oldFlag)!);
             localStorage.removeItem(oldFlag);
           }
         }
-        const hasAnswered = localStorage.getItem(STORAGE_FLAG);
+        const hasAnswered = isWelcomeSurveyCompleted(user);
         const shouldShow = !hasAnswered && isOnWelcomeSurveyPage && eligible;
         logger.debug(
           `WelcomeSurvey: enquete (hasAnswered: ${!!hasAnswered}, shouldShow: ${shouldShow}, eligible: ${eligible}, path: ${normalizedPath})`,
@@ -466,11 +461,13 @@ const WelcomeSurvey: React.FC<WelcomeSurveyProps> = ({ showCompletedMessage = tr
       return () => clearTimeout(timer);
     }
   }, [
+    user?.id,
     user?.username,
     user?.tenantRole,
     user?.gymRole,
     user?.academyId,
     user?.gymId,
+    user,
     snapshot.platform.context.isPlatformSuperAdmin,
     snapshot.platform.context.isPlatformDeveloper,
     STORAGE_FLAG,
@@ -663,7 +660,7 @@ const WelcomeSurvey: React.FC<WelcomeSurveyProps> = ({ showCompletedMessage = tr
 
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-      localStorage.setItem(STORAGE_FLAG, 'true');
+      markWelcomeSurveyCompleted(user);
       logger.info('Enquete salva com sucesso', 'WelcomeSurvey');
     } catch (error) {
       logger.error('Não foi possível salvar as respostas da enquete', 'WelcomeSurvey', error);
@@ -741,15 +738,18 @@ const WelcomeSurvey: React.FC<WelcomeSurveyProps> = ({ showCompletedMessage = tr
     }, 100);
   };
 
-  // Redirecionar automaticamente se a enquete já foi respondida
+  // Enquete já respondida: sem tela “já respondida” — redireciona em silêncio
   useEffect(() => {
-    if (!showSurvey && onCompleted) {
-      const timer = setTimeout(() => {
-        onCompleted();
-      }, 2000);
-      return () => clearTimeout(timer);
+    if (
+      !showSurvey &&
+      !showCompletedMessage &&
+      onCompleted &&
+      !isChecking &&
+      isWelcomeSurveyCompleted(user)
+    ) {
+      onCompleted();
     }
-  }, [showSurvey, onCompleted]);
+  }, [showSurvey, showCompletedMessage, onCompleted, isChecking, user]);
 
   if (!showSurvey) {
     if (!showCompletedMessage) {

@@ -4,6 +4,7 @@ import { Logo } from '../components/Logo';
 import { useUser } from '../context/UserContext';
 import { useAuthorization } from '../context/AuthorizationContext';
 import { shouldPromptWelcomeSurvey } from '../utils/welcomeSurveyEligibility';
+import { isWelcomeSurveyCompleted } from '../utils/welcomeSurveyStorage';
 import { usePendingCompanyAdminClaim } from '../hooks/usePendingCompanyAdminClaim';
 
 const WelcomeSurveyPage: React.FC = () => {
@@ -29,6 +30,10 @@ const WelcomeSurveyPage: React.FC = () => {
   useEffect(() => {
     if (user && pendingClaim.ready && pendingClaim.needsClaim) {
       window.location.hash = '#/claim-academy';
+      return;
+    }
+    if (user && isWelcomeSurveyCompleted(user)) {
+      window.location.hash = '#/';
       return;
     }
     if (user && pendingClaim.ready && !eligible) {
@@ -60,7 +65,7 @@ const WelcomeSurveyPage: React.FC = () => {
           Seu Coach de Treino Inteligente
         </p>
       </div>
-      <WelcomeSurvey onCompleted={handleSurveyCompleted} />
+      <WelcomeSurvey showCompletedMessage={false} onCompleted={handleSurveyCompleted} />
     </div>
   );
 };

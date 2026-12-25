@@ -16,13 +16,12 @@ const STUDENT_NAV_BASE_IDS = [
   'analysis',
   'reports',
   'calendar',
-  'student-ai',
   'treinos',
   'perfil',
 ] as const;
 
-/** Aluno B2C: inclui assinatura individual e privacidade. */
-const STUDENT_B2C_NAV_IDS = new Set<string>([...STUDENT_NAV_BASE_IDS, 'billing', 'privacy']);
+/** Aluno B2C: privacidade; sem assinatura/planos IA (contrato via academia). */
+const STUDENT_B2C_NAV_IDS = new Set<string>([...STUDENT_NAV_BASE_IDS, 'privacy']);
 
 /** Aluno academia: sem billing B2C nem privacidade (rota também negada por denyHats). */
 const STUDENT_ACADEMY_NAV_IDS = new Set<string>([...STUDENT_NAV_BASE_IDS]);
@@ -39,10 +38,20 @@ const PLATFORM_MASTER_NAV_IDS = new Set([
 /** Plataforma — desenvolvedor: painel técnico apenas. */
 const PLATFORM_TECHNICAL_NAV_IDS = new Set(['admin-dashboard', 'perfil', 'privacy', 'settings']);
 
-/** Equipe academia: itens main/staff sem rotas de plataforma global. */
-function isGymAreaItem(item: SidebarNavItem): boolean {
-  return item.group !== 'platform';
-}
+/**
+ * Admin / dono da academia — só gestão e conta (sem menu B2C do aluno).
+ */
+const GYM_ADMIN_NAV_IDS = new Set([
+  'home',
+  'gym-admin',
+  'students',
+  'permissions',
+  'trainer',
+  'reports',
+  'perfil',
+  'privacy',
+  'settings',
+]);
 
 function isPersonalAreaItem(item: SidebarNavItem): boolean {
   if (item.group === 'platform') return false;
@@ -99,7 +108,7 @@ export function filterSidebarNavByActiveHat(
     case 'personal':
       return items.filter((i) => isPersonalAreaItem(i));
     case 'gym_admin':
-      return items.filter((i) => isGymAreaItem(i));
+      return items.filter((i) => GYM_ADMIN_NAV_IDS.has(i.id));
     case 'gym_trainer':
       return items.filter((i) => isTrainerAreaItem(i));
     case 'gym_receptionist':

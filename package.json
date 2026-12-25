@@ -25,7 +25,8 @@
     "normalize:gifs": "node scripts/normalize-gifs.js",
     "normalize:gifs:dry": "node scripts/normalize-gifs.js --dry-run",
     "generate:opengym-map": "node scripts/generate-openGym-name-map.mjs",
-    "gifs:pull": "git lfs install && git lfs pull"
+    "gifs:pull": "git lfs install && git lfs pull",
+    "deploy:byok-edges": "npx supabase functions deploy ai-byok-credential && npx supabase functions deploy ai-proxy"
   },
   "dependencies": {
     "@google/genai": "^1.28.0",

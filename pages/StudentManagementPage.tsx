@@ -40,7 +40,8 @@ import { useActiveCompany } from '../context/ActiveCompanyContext';
 
 const StudentManagementPage: React.FC = () => {
     const { user: currentUser } = useUser();
-    const { activeCompanyId, isAuthorizedStaffAt } = useActiveCompany();
+    const { activeCompanyId, isAuthorizedStaffAt, loading: companyLinksLoading } =
+        useActiveCompany();
     const { showSuccess, showError, showWarning } = useToast();
     const permissions = usePermissions();
     const staffGate = useAdminPageGate('gym_staff');
@@ -147,12 +148,13 @@ const StudentManagementPage: React.FC = () => {
     }, [currentUser.id]);
 
     useEffect(() => {
+        if (companyLinksLoading) return;
         mountedRef.current = true;
-        loadUsers();
+        void loadUsers();
         return () => {
             mountedRef.current = false;
         };
-    }, []);
+    }, [activeCompanyId, currentUser.id, auth.canPlatformOperations, companyLinksLoading]);
 
   const isDefaultAdmin = auth.canPlatformOperations;
 
@@ -192,6 +194,7 @@ const StudentManagementPage: React.FC = () => {
             const [studentsData, trainersData, receptionistsData] = await Promise.all([
                 getAllStudents(gymIdToUse, {
                     allowLocalFallback: isDefaultAdmin && gymIdToUse === 'default-gym',
+                    mergeLocalWhenCloudEmpty: !isDefaultAdmin,
                 }),
                 getAllTrainers(gymIdToUse),
                 getAllReceptionists(gymIdToUse),
@@ -292,7 +295,7 @@ const StudentManagementPage: React.FC = () => {
                     genero: studentForm.genero,
                     // Peso, altura e objetivo serão coletados na enquete
                 },
-                gymId
+                gymIdToUse
             );
 
             if (!mountedRef.current) return;

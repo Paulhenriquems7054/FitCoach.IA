@@ -406,7 +406,7 @@ export const CoachByokActivationWizard: React.FC<CoachByokActivationWizardProps>
               <p className="text-sm text-slate-500">
                 {status.configured
                   ? 'Para substituir, cole a nova chave abaixo. A chave completa nunca é exibida após salvar.'
-                  : 'Cole a chave criada no Google AI Studio. Ela fica cifrada no servidor.'}
+                  : 'Cole a chave criada no Google AI Studio (formato AIza ou AQ.). Use Copiar chave na tela da chave — a lista mascarada pode estar incompleta.'}
               </p>
               {status.configured && (
                 <p className="text-sm text-slate-700 dark:text-slate-300">
@@ -422,7 +422,7 @@ export const CoachByokActivationWizard: React.FC<CoachByokActivationWizardProps>
                     className="flex-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
                     value={apiKeyInput}
                     onChange={(e) => setApiKeyInput(e.target.value)}
-                    placeholder="Cole sua chave aqui"
+                    placeholder="AIza… ou AQ.… (Copiar chave no AI Studio)"
                     disabled={!keyFieldsEditable}
                   />
                   <Button

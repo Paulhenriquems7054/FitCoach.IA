@@ -62,6 +62,7 @@
 | 53 | `060_ia_byok_profile_gate_align_student_ai_profile.sql` | **IA-BYOK** — alinha `_student_ai_individual_profile_gate` com `studentAiProfile.ts` (B2C, licença/link ativo); backfill `tenant_role`/`gym_role` aluno; **após 051** |
 | 54 | `061_ia_byok_profile_gate_b2c_and_self_sync.sql` | **IA-BYOK** — gate com `role` NULL, `academias_id`, `company_memberships`; RPC `prepare_student_ai_byok_profile`; **após 060** (ou 051 se 060 já substituído) |
 | 55 | `062_ia_byok_upsert_rate_relax.sql` | **IA-BYOK** — `byok_upsert` 12/min e `byok_validate` 20/min; **após 051** |
+| 56 | `063_list_company_students_for_staff.sql` | RPC `list_company_students_for_staff` — gestão de alunos para staff com `company_memberships` (contorna RLS legado `gym_role=admin` em `company_licenses`); **após 022/040** |
 
 ### Pacote Painel Master (financeiro + acesso) — ordem obrigatória
 

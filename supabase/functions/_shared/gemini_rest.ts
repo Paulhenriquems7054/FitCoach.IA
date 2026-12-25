@@ -9,12 +9,124 @@ const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export type WebGroundingResult = { uri: string; title: string };
 export type MapsGroundingResult = { title: string; uri?: string };
 
-export async function validateGeminiApiKey(apiKey: string): Promise<boolean> {
-  const res = await fetch(`${GEMINI_BASE}/models`, {
-    method: 'GET',
-    headers: { 'x-goog-api-key': apiKey },
+export type GeminiKeyValidationResult = {
+  valid: boolean;
+  httpStatus?: number;
+  googleReason?: string;
+  hint?: string;
+  userMessage?: string;
+};
+
+const LIVE_VALIDATE_MODELS = [
+  'gemini-2.0-flash',
+  'gemini-flash-lite-latest',
+  'gemini-1.5-flash',
+] as const;
+
+const VALIDATE_TIMEOUT_MS = 20_000;
+
+async function parseGeminiHttpError(res: Response): Promise<{ googleReason?: string; googleMessage?: string }> {
+  try {
+    const json = (await res.clone().json()) as {
+      error?: { message?: string; status?: string; details?: Array<{ reason?: string }> };
+    };
+    const googleReason = json?.error?.details?.[0]?.reason ?? json?.error?.status;
+    const googleMessage = json?.error?.message;
+    return { googleReason, googleMessage };
+  } catch {
+    return {};
+  }
+}
+
+function buildGeminiValidationUserMessage(
+  apiKey: string,
+  httpStatus?: number,
+  googleReason?: string,
+): string {
+  const authKey = apiKey.startsWith('AQ.');
+  if (authKey && apiKey.length < 55) {
+    return (
+      'Chave AQ. possivelmente incompleta. No AI Studio, abra a chave e use "Copiar chave" (a lista mostra versão mascarada).'
+    );
+  }
+  if (googleReason === 'ACCESS_TOKEN_TYPE_UNSUPPORTED' && authKey) {
+    return (
+      'Chave AQ. ainda não aceita pelo Google ou cópia incompleta. Aguarde ~1 minuto após criar, copie de novo em aistudio.google.com/apikey e tente outra vez.'
+    );
+  }
+  if (httpStatus === 403 || googleReason === 'API_KEY_SERVICE_BLOCKED') {
+    return 'API Gemini bloqueada para esta chave. No Google Cloud, restrinja a chave à API Generative Language ou crie outra no AI Studio.';
+  }
+  if (httpStatus === 429) {
+    return 'Cota da chave Google atingida. Aguarde alguns minutos e tente de novo.';
+  }
+  return (
+    'O Google recusou esta chave. Confirme Generative Language API ativa no projeto, use chave do AI Studio (AIza ou AQ.) e evite OAuth/Vertex.'
+  );
+}
+
+async function probeGeminiGenerate(apiKey: string, model: string): Promise<GeminiKeyValidationResult> {
+  const modelId = model.replace(/^models\//, '');
+  const url = `${GEMINI_BASE}/models/${modelId}:generateContent`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: 'OK' }] }],
+      generationConfig: { temperature: 0, maxOutputTokens: 8 },
+    }),
+    signal: AbortSignal.timeout(VALIDATE_TIMEOUT_MS),
   });
-  return res.ok;
+
+  if (res.ok) {
+    return { valid: true };
+  }
+
+  if (res.status === 429) {
+    return { valid: true, httpStatus: 429, hint: 'rate_limited_but_authenticated' };
+  }
+
+  const { googleReason, googleMessage } = await parseGeminiHttpError(res);
+  return {
+    valid: false,
+    httpStatus: res.status,
+    googleReason,
+    hint: googleMessage ? 'google_error' : undefined,
+    userMessage: buildGeminiValidationUserMessage(apiKey, res.status, googleReason),
+  };
+}
+
+/** Validação ao vivo — generateContent (GET /models falha com algumas chaves AQ.). */
+export async function validateGeminiApiKey(apiKey: string): Promise<GeminiKeyValidationResult> {
+  let last: GeminiKeyValidationResult = { valid: false, hint: 'no_model_succeeded' };
+
+  for (const model of LIVE_VALIDATE_MODELS) {
+    const result = await probeGeminiGenerate(apiKey, model);
+    if (result.valid) return result;
+    last = result;
+    if (result.httpStatus === 401 || result.httpStatus === 403) {
+      // credencial inválida — não adianta trocar modelo
+      break;
+    }
+  }
+
+  if (apiKey.startsWith('AQ.') && !last.valid) {
+    await new Promise((r) => setTimeout(r, 2500));
+    for (const model of LIVE_VALIDATE_MODELS.slice(0, 2)) {
+      const retry = await probeGeminiGenerate(apiKey, model);
+      if (retry.valid) return retry;
+      last = retry;
+      if (retry.httpStatus === 401 || retry.httpStatus === 403) break;
+    }
+  }
+
+  if (!last.userMessage) {
+    last.userMessage = buildGeminiValidationUserMessage(apiKey, last.httpStatus, last.googleReason);
+  }
+  return last;
 }
 
 export type GenerateContentParams = {

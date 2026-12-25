@@ -11,6 +11,7 @@ import { clearActiveCompanySession } from '../services/consumptionCompanyContext
 import { clearClientAuthorizationCaches } from '../auth/authorizationClientCaches';
 import { clearStudentAiLocalUiState } from '../services/studentAiLocalUi';
 import { HatContextSwitcher } from './auth/HatContextSwitcher';
+import { isHatContextSwitcherEnabled } from '../auth/hatSwitcherConfig';
 import { Avatar } from './ui/Avatar';
 import { ActiveCompanySelector } from './ActiveCompanySelector';
 
@@ -101,7 +102,7 @@ const Header: React.FC<HeaderProps> = ({ onMenuToggle, sidebarOpen = false }) =>
 
           {/* Right side buttons */}
           <div className="absolute right-0 flex items-center gap-1 sm:gap-2">
-            <HatContextSwitcher />
+            {isHatContextSwitcherEnabled() ? <HatContextSwitcher /> : null}
             <ActiveCompanySelector />
             {/* User Avatar - Link to profile */}
             {user.nome && (

@@ -263,6 +263,11 @@ export async function deleteStudent(username: string): Promise<boolean> {
 export type GetAllStudentsOptions = {
     /** IndexedDB só para demo/offline explícito — nunca concede autorização. */
     allowLocalFallback?: boolean;
+    /**
+     * Inclui alunos legados só no IndexedDB quando a nuvem retorna vazio.
+     * Não concede autorização; usar apenas após staff já validado na página.
+     */
+    mergeLocalWhenCloudEmpty?: boolean;
 };
 
 /**
@@ -278,7 +283,12 @@ export async function getAllStudents(
         if (cloud.length > 0) {
             return cloud;
         }
-        if (options?.allowLocalFallback === true) {
+        const useLocalFallback =
+            options?.allowLocalFallback === true ||
+            (options?.mergeLocalWhenCloudEmpty === true &&
+                gymId !== 'default-gym' &&
+                gymId.length > 0);
+        if (useLocalFallback) {
             return await getStudentsByGymId(gymId);
         }
         return [];

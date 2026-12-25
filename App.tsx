@@ -17,6 +17,7 @@ import { Logo } from './components/Logo';
 import { Gender } from './types';
 import { getAccountType } from './utils/accountType';
 import { shouldPromptWelcomeSurvey } from './utils/welcomeSurveyEligibility';
+import { isWelcomeSurveyCompleted } from './utils/welcomeSurveyStorage';
 import { usePendingCompanyAdminClaim } from './hooks/usePendingCompanyAdminClaim';
 import { redirectToSalesPage, SALES_PAGE_SECTIONS } from './constants/salesPage';
 import { verificarTesteSemIAExpirado } from './services/academiaLimitsService';
@@ -777,17 +778,8 @@ const App: React.FC = () => {
     // A enquete só aparece após login bem-sucedido
     if (isLoggedIn && user) {
         try {
-            // Obter chave de storage com sufixo de domínio (para evitar conflitos)
-            const getSurveyStorageFlag = (username?: string) => {
-                const userSuffix = username ? `_${username}` : '';
-                const domainSuffix = typeof window !== 'undefined' 
-                    ? `_${window.location.hostname.replace(/\./g, '_')}` 
-                    : '';
-                return `nutriIA_enquete_v2_done${userSuffix}${domainSuffix}`;
-            };
-            
-            const SURVEY_STORAGE_FLAG = getSurveyStorageFlag(user?.username);
-            const hasAnsweredSurvey = typeof window !== 'undefined' ? localStorage.getItem(SURVEY_STORAGE_FLAG) : null;
+            const hasAnsweredSurvey =
+                typeof window !== 'undefined' ? isWelcomeSurveyCompleted(user) : true;
             
             // Verificar tipo de conta (com fallback seguro)
             let accountType: string = 'individual';

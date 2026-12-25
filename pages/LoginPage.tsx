@@ -19,6 +19,7 @@ import type { LoginCredentials } from '../types';
 import { sanitizeInput, sanitizeEmail } from '../utils/security';
 import { getAccountType } from '../utils/accountType';
 import { shouldPromptWelcomeSurvey } from '../utils/welcomeSurveyEligibility';
+import { isWelcomeSurveyCompleted } from '../utils/welcomeSurveyStorage';
 import { logger } from '../utils/logger';
 import { acceptInvite } from '../services/inviteService';
 import { LoginScreen } from '../components/login/LoginScreen';
@@ -1475,8 +1476,7 @@ const LoginPage: React.FC = () => {
                 // Verificar se é aluno e se já respondeu a enquete
                 // O flag da enquete é específico por usuário (username)
                 const usernameForSurvey = user.username || sanitizedUsername;
-                const SURVEY_STORAGE_FLAG = `nutriIA_enquete_v2_done_${usernameForSurvey}`;
-                const hasAnsweredSurvey = localStorage.getItem(SURVEY_STORAGE_FLAG);
+                const hasAnsweredSurvey = isWelcomeSurveyCompleted(user);
 
                 const accountType = getAccountType(user);
                 
@@ -1484,8 +1484,8 @@ const LoginPage: React.FC = () => {
                 if (import.meta.env?.MODE === 'development' || import.meta.env?.DEV) {
                   logger.debug('Verificação de enquete', 'LoginPage', {
                     username: usernameForSurvey,
+                    userId: user.id,
                     gymRole: user.gymRole,
-                    flag: SURVEY_STORAGE_FLAG,
                     hasAnswered: hasAnsweredSurvey,
                     accountType,
                   });

@@ -14,13 +14,6 @@ import {
 type InvokePayload = Record<string, unknown>;
 
 async function readInvokePayload(data: unknown, error: unknown): Promise<InvokePayload | null> {
-  if (data && typeof data === 'object' && !Array.isArray(data)) {
-    return data as InvokePayload;
-  }
-  if (!error || typeof error !== 'object') return null;
-
-  const errObj = error as { name?: string; context?: unknown };
-  const ctx = errObj.context;
   const tryParseResponse = async (res: Response): Promise<InvokePayload | null> => {
     try {
       const json = (await res.clone().json()) as unknown;
@@ -33,19 +26,33 @@ async function readInvokePayload(data: unknown, error: unknown): Promise<InvokeP
     return null;
   };
 
-  if (ctx instanceof Response) {
-    return tryParseResponse(ctx);
+  let merged: InvokePayload | null = null;
+
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    merged = { ...(data as InvokePayload) };
   }
-  if (
-    (errObj.name === 'FunctionsHttpError' || errObj.name === 'FunctionsRelayError') &&
-    ctx &&
-    typeof ctx === 'object' &&
-    'json' in ctx &&
-    typeof (ctx as Response).json === 'function'
-  ) {
-    return tryParseResponse(ctx as Response);
+
+  if (error && typeof error === 'object') {
+    const errObj = error as { name?: string; context?: unknown };
+    const ctx = errObj.context;
+    let fromCtx: InvokePayload | null = null;
+    if (ctx instanceof Response) {
+      fromCtx = await tryParseResponse(ctx);
+    } else if (
+      (errObj.name === 'FunctionsHttpError' || errObj.name === 'FunctionsRelayError') &&
+      ctx &&
+      typeof ctx === 'object' &&
+      'json' in ctx &&
+      typeof (ctx as Response).json === 'function'
+    ) {
+      fromCtx = await tryParseResponse(ctx as Response);
+    }
+    if (fromCtx) {
+      merged = { ...fromCtx, ...merged };
+    }
   }
-  return null;
+
+  return merged;
 }
 
 function messageForByokInvokeFailure(
@@ -60,14 +67,19 @@ function messageForByokInvokeFailure(
     return {
       code: BYOK_INVALID_KEY,
       message:
-        'Formato de chave inválido. Use uma chave da API Gemini (começa com AIza), criada em aistudio.google.com/apikey, sem espaços ou aspas.',
+        'Formato de chave inválido. Use chave do AI Studio (AIza… ou AQ.…), em aistudio.google.com/apikey, sem espaços ou aspas.',
     };
   }
   if (errKey === 'invalid_api_key' || errCode === 'BYOK_INVALID_KEY') {
+    const serverMsg =
+      typeof payload?.message === 'string' && payload.message.trim() ? payload.message.trim() : null;
+    if (serverMsg) {
+      return { code: BYOK_INVALID_KEY, message: serverMsg };
+    }
     return {
       code: BYOK_INVALID_KEY,
       message:
-        'O Google recusou esta chave. Crie uma nova em AI Studio, ative a API Generative Language e tente de novo (não use ID de cliente OAuth nem chave do Vertex).',
+        'Não foi possível salvar a chave no servidor. Se você usa chave AQ. do AI Studio, a Edge ai-byok-credential no Supabase provavelmente está desatualizada: no PowerShell, na pasta do projeto, rode npm run deploy:byok-edges e tente de novo. Depois use o teste de conexão (etapa 3).',
     };
   }
   if (errKey === 'encryption_not_configured' || errStr.includes('AI_CREDENTIALS_ENCRYPTION_KEY')) {
